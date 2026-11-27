@@ -3,8 +3,10 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { users, passkeys } from "../db/auth.schema";
 import { invitations } from "../db/invitations.schema";
 import { appSettings } from "../db/app-settings.schema";
+import { createAuth } from "../auth";
 import { resolveBrandName } from "../lib/brand-name";
 import { json200Response, json201Response } from "../lib/helpers";
+import { publicAuthFailure } from "../lib/public-error";
 import type { Variables } from "../variables";
 
 export const adminRouter = new OpenAPIHono<{
@@ -19,7 +21,7 @@ const InviteSchema = z.object({
   token: z.string(),
   role: z.string(),
   email: z.string().nullable(),
-  expiresAt: z.number(),
+  expiresAt: z.number().nullable(),
   usedBy: z.string().nullable(),
   usedAt: z.number().nullable(),
   createdBy: z.string(),
@@ -29,7 +31,14 @@ const InviteSchema = z.object({
 const CreateInviteSchema = z.object({
   role: z.enum(["admin", "member"]).default("member"),
   email: z.string().email().optional(),
-  expiresInDays: z.number().min(1).max(30).default(7),
+  expiresInDays: z.number().min(1).max(30).nullable().default(7),
+});
+
+const CreateUserSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  email: z.string().trim().email(),
+  password: z.string().min(8).max(128),
+  role: z.enum(["admin", "member"]).default("member"),
 });
 
 const UserSchema = z.object({
@@ -76,12 +85,16 @@ adminRouter.openapi(createInviteRoute, async (c) => {
   const { role, email, expiresInDays } = c.req.valid("json");
 
   const now = new Date();
+  const expiresAt =
+    expiresInDays === null
+      ? null
+      : new Date(now.getTime() + expiresInDays * 86400000);
   const invite = {
     id: crypto.randomUUID(),
     token: crypto.randomUUID(),
     role,
     email: email ?? null,
-    expiresAt: new Date(now.getTime() + expiresInDays * 86400000),
+    expiresAt,
     usedBy: null,
     usedAt: null,
     createdBy: user.id,
@@ -93,7 +106,10 @@ adminRouter.openapi(createInviteRoute, async (c) => {
   return c.json(
     {
       ...invite,
-      expiresAt: Math.floor(invite.expiresAt.getTime() / 1000),
+      expiresAt:
+        invite.expiresAt instanceof Date
+          ? Math.floor(invite.expiresAt.getTime() / 1000)
+          : null,
       createdAt: Math.floor(invite.createdAt.getTime() / 1000),
       usedAt: null,
     },
@@ -187,6 +203,62 @@ adminRouter.openapi(revokeInviteRoute, async (c) => {
 });
 
 // --- User Management Endpoints ---
+
+const createUserRoute = createRoute({
+  method: "post",
+  path: "/users",
+  tags: ["Admin"],
+  description: "Create a user account directly without an invitation link.",
+  request: {
+    body: {
+      content: { "application/json": { schema: CreateUserSchema } },
+    },
+  },
+  responses: {
+    ...json201Response(UserSchema, "User created"),
+    400: {
+      description: "Invalid request or email already registered",
+      content: { "application/json": { schema: ErrorSchema } },
+    },
+  },
+});
+
+adminRouter.openapi(createUserRoute, async (c) => {
+  const { name, email, password, role } = c.req.valid("json");
+  const auth = createAuth(c.env);
+
+  let created;
+  try {
+    created = await auth.api.createUser({
+      body: { name, email, password, role },
+    });
+  } catch (err) {
+    const failure = publicAuthFailure(
+      err,
+      "Account creation failed. Please try again.",
+    );
+    if (failure.internal !== null) {
+      console.error(`[admin] user creation failed: ${failure.internal}`);
+    }
+    return c.json({ error: failure.body }, 400);
+  }
+
+  const createdUser = created.user;
+  return c.json(
+    {
+      id: createdUser.id,
+      name: createdUser.name,
+      email: createdUser.email,
+      role: createdUser.role ?? role,
+      createdAt:
+        createdUser.createdAt instanceof Date
+          ? Math.floor(createdUser.createdAt.getTime() / 1000)
+          : Math.floor(Date.now() / 1000),
+      hasPasskey: false,
+    },
+    201,
+  );
+});
 
 const listUsersRoute = createRoute({
   method: "get",

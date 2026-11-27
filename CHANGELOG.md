@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Direct user creation and non-expiring invites.** Administrators can now add users directly from `/admin/users` (`POST /api/admin/users` with name, email, password and role) without going through an invite link, and can create invite links with no expiration (`expiresInDays: null`, default in the invite dialog, valid until accepted or revoked) alongside the optional 1–30 day window. Pending invites can also have their link copied from the invites list. Requires migration `0044_nullable_invitation_expiry`.
+
 ### Changed
 
 - **`cloudflare` identities send through Resend first when `RESEND_API_KEY` is also configured, with Cloudflare Email Sending as the reserve.** Mailbox providers that throttle Cloudflare's shared sending IPs (Outlook / Hotmail / Live answer `451 4.7.650`) never received that mail. Any Resend refusal (unverified sender domain, 429, 5xx, network error) sends the same message through the `EMAIL` binding unchanged; without the key nothing changes. `resend` identities stay Resend-only and a missing binding still fails closed. On this path, transactional mail with Cc is one Resend call (one outbox unit) instead of one binding submission per recipient.

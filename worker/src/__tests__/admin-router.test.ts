@@ -52,6 +52,166 @@ describe("admin router", () => {
       expect(res.status).toBe(201);
       const data = await res.json();
       expect(data.email).toBe("invited@example.com");
+      expect(typeof data.expiresAt).toBe("number");
+    });
+
+    it("creates a non-expiring invitation when expiresInDays is null", async () => {
+      const res = await authFetch("/api/admin/invites", {
+        apiKey,
+        method: "POST",
+        body: JSON.stringify({
+          role: "member",
+          email: "permanent-invite@example.com",
+          expiresInDays: null,
+        }),
+      });
+      expect(res.status).toBe(201);
+      const data = await res.json();
+      expect(data.token).toBeDefined();
+      expect(data.role).toBe("member");
+      expect(data.email).toBe("permanent-invite@example.com");
+      expect(data.expiresAt).toBeNull();
+
+      const listRes = await authFetch("/api/admin/invites", { apiKey });
+      expect(listRes.status).toBe(200);
+      const listed = await listRes.json();
+      const found = listed.find((i: { id: string }) => i.id === data.id);
+      expect(found).toBeDefined();
+      expect(found.expiresAt).toBeNull();
+    });
+
+    it("rejects out-of-range expiresInDays", async () => {
+      const res = await authFetch("/api/admin/invites", {
+        apiKey,
+        method: "POST",
+        body: JSON.stringify({ role: "member", expiresInDays: 0 }),
+      });
+      expect(res.status).toBe(400);
+    });
+  });
+
+  describe("POST /api/admin/users", () => {
+    it("creates a user directly without an invitation", async () => {
+      const res = await authFetch("/api/admin/users", {
+        apiKey,
+        method: "POST",
+        body: JSON.stringify({
+          name: "Direct Member",
+          email: "direct@example.com",
+          password: "securepassword123",
+          role: "member",
+        }),
+      });
+      expect(res.status).toBe(201);
+      const created = await res.json();
+      expect(created.id).toBeDefined();
+      expect(created.name).toBe("Direct Member");
+      expect(created.email).toBe("direct@example.com");
+      expect(created.role).toBe("member");
+      expect(created.hasPasskey).toBe(false);
+      expect(typeof created.createdAt).toBe("number");
+
+      const listRes = await authFetch("/api/admin/users", { apiKey });
+      const listed = await listRes.json();
+      expect(
+        listed.some((u: { email: string }) => u.email === "direct@example.com"),
+      ).toBe(true);
+    });
+
+    it("allows signing in with the created user credentials", async () => {
+      const res = await authFetch("/api/admin/users", {
+        apiKey,
+        method: "POST",
+        body: JSON.stringify({
+          name: "Login Test",
+          email: "login-direct@example.com",
+          password: "securepassword123",
+          role: "admin",
+        }),
+      });
+      expect(res.status).toBe(201);
+
+      const signInRes = await authFetch("/api/auth/sign-in/email", {
+        method: "POST",
+        body: JSON.stringify({
+          email: "login-direct@example.com",
+          password: "securepassword123",
+        }),
+      });
+      expect(signInRes.status).toBe(200);
+      const session = await signInRes.json();
+      expect(session.user?.email).toBe("login-direct@example.com");
+    });
+
+    it("rejects duplicate email", async () => {
+      const first = await authFetch("/api/admin/users", {
+        apiKey,
+        method: "POST",
+        body: JSON.stringify({
+          name: "First",
+          email: "dup@example.com",
+          password: "securepassword123",
+          role: "member",
+        }),
+      });
+      expect(first.status).toBe(201);
+
+      const second = await authFetch("/api/admin/users", {
+        apiKey,
+        method: "POST",
+        body: JSON.stringify({
+          name: "Second",
+          email: "dup@example.com",
+          password: "securepassword123",
+          role: "member",
+        }),
+      });
+      expect(second.status).toBe(400);
+      const body = await second.json();
+      expect(body.error).toMatch(/already exist/i);
+    });
+
+    it("rejects short password or blank name", async () => {
+      const shortPw = await authFetch("/api/admin/users", {
+        apiKey,
+        method: "POST",
+        body: JSON.stringify({
+          name: "Short Pw",
+          email: "short@example.com",
+          password: "123",
+          role: "member",
+        }),
+      });
+      expect(shortPw.status).toBe(400);
+
+      const blankName = await authFetch("/api/admin/users", {
+        apiKey,
+        method: "POST",
+        body: JSON.stringify({
+          name: "   ",
+          email: "blank@example.com",
+          password: "securepassword123",
+          role: "member",
+        }),
+      });
+      expect(blankName.status).toBe(400);
+    });
+
+    it("rejects non-admin users", async () => {
+      await cleanDb();
+      const { apiKey: memberApiKey } = await createTestUser({ role: "member" });
+
+      const res = await authFetch("/api/admin/users", {
+        apiKey: memberApiKey,
+        method: "POST",
+        body: JSON.stringify({
+          name: "Unauthorized",
+          email: "unauth@example.com",
+          password: "securepassword123",
+          role: "member",
+        }),
+      });
+      expect(res.status).toBe(403);
     });
   });
 

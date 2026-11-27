@@ -4,7 +4,7 @@
 
 ## User management
 
-Admin-controlled onboarding via one-time invite links. New members sign up with email + password, and can register a passkey for passwordless login on subsequent sessions. Roles: `admin` (full access + user management) and `member` (scoped by inbox assignment).
+Admin-controlled onboarding, either by adding users directly (`POST /api/admin/users`) or by sharing one-time invite links (`POST /api/admin/invites`). Invite links can be created with no expiration (`expiresInDays: null`, valid until accepted or revoked) or with a 1–30 day window. New members sign in with email + password and register a passkey for passwordless login on subsequent sessions. Roles: `admin` (full access + user management) and `member` (scoped by inbox assignment).
 
 Inbox assignment is what a member's access actually derives from — see
 [Multi-inbox with team permissions](inboxes.md#multi-inbox-with-team-permissions).

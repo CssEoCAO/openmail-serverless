@@ -8,7 +8,7 @@ export const invitations = sqliteTable(
     token: text("token").notNull().unique(),
     role: text("role").notNull().default("member"),
     email: text("email"),
-    expiresAt: integer("expires_at", { mode: "timestamp" }).notNull(),
+    expiresAt: integer("expires_at", { mode: "timestamp" }),
     usedBy: text("used_by").references(() => users.id, {
       onDelete: "set null",
     }),

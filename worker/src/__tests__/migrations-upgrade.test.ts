@@ -64,7 +64,7 @@ async function apply(list: { name: string; sql: string }[]) {
   }
 }
 
-describe("migrations 0001 → 0043 on an existing installation", () => {
+describe("migrations 0001 → 0044 on an existing installation", () => {
   beforeAll(async () => {
     // Start from nothing, whatever an earlier file in this worker left behind.
     const { results } = await env.DB.prepare(
@@ -78,10 +78,10 @@ describe("migrations 0001 → 0043 on an existing installation", () => {
     }
   });
 
-  it("has one numbered file per journal entry, 0000 to 0043", () => {
+  it("has one numbered file per journal entry, 0000 to 0044", () => {
     const names = migrations.map((m) => m.name);
     expect(names[0]).toBe("0000_skinny_agent_zero.sql");
-    expect(names.at(-1)).toMatch(/^0043_/);
+    expect(names.at(-1)).toMatch(/^0044_/);
     const nums = names.map((n) => n.slice(0, 4));
     expect(new Set(nums).size).toBe(nums.length);
     expect(nums).toEqual(
@@ -97,9 +97,12 @@ describe("migrations 0001 → 0043 on an existing installation", () => {
     await apply(before);
 
     // An installation as it stands at 0037: a user with two reply drafts, one
-    // with a CC list and one without.
+    // with a CC list and one without, plus an existing timed invitation.
     await env.DB.prepare(
       "INSERT INTO users (id, name, email, email_verified, role, created_at, updated_at) VALUES ('u1', 'U', 'u1@example.com', 1, 'admin', 1, 1)",
+    ).run();
+    await env.DB.prepare(
+      "INSERT INTO invitations (id, token, role, email, expires_at, created_by, created_at) VALUES ('inv-old', 'tok-old', 'member', 'old@example.com', 1800000000, 'u1', 1700000000)",
     ).run();
     await env.DB.prepare(
       "INSERT INTO reply_drafts (user_id, email_id, from_address, cc, body_html, body_text, updated_at) VALUES ('u1', 'email-a', 'support@example.com', '[{\"email\":\"cc@example.com\",\"name\":\"Cee\"}]', '<p>a</p>', 'a', 1700000100)",
@@ -109,6 +112,18 @@ describe("migrations 0001 → 0043 on an existing installation", () => {
     ).run();
 
     await apply(after);
+
+    // 0044 preserves existing timed invites and accepts NULL expires_at.
+    await env.DB.prepare(
+      "INSERT INTO invitations (id, token, role, email, expires_at, created_by, created_at) VALUES ('inv-perm', 'tok-perm', 'member', 'perm@example.com', NULL, 'u1', 1700000300)",
+    ).run();
+    const { results: inviteRows } = await env.DB.prepare(
+      "SELECT id, expires_at FROM invitations ORDER BY created_at",
+    ).all<{ id: string; expires_at: number | null }>();
+    expect(inviteRows).toEqual([
+      { id: "inv-old", expires_at: 1800000000 },
+      { id: "inv-perm", expires_at: null },
+    ]);
 
     const { results } = await env.DB.prepare(
       "SELECT context_key, user_id, from_address, to_address, cc, subject, body_html, body_text, reply_to_email_id, created_at, updated_at FROM drafts ORDER BY context_key",

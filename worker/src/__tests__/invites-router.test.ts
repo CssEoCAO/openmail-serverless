@@ -23,13 +23,15 @@ describe("invites router", () => {
   });
 
   async function createInvite(
-    opts: { email?: string; expired?: boolean } = {},
+    opts: { email?: string; expired?: boolean; noExpiry?: boolean } = {},
   ) {
     const db = getDb();
     const now = new Date();
-    const expiresAt = opts.expired
-      ? new Date(now.getTime() - 86400000) // expired
-      : new Date(now.getTime() + 86400000 * 7); // 7 days
+    const expiresAt = opts.noExpiry
+      ? null
+      : opts.expired
+        ? new Date(now.getTime() - 86400000) // expired
+        : new Date(now.getTime() + 86400000 * 7); // 7 days
 
     const invite = {
       id: crypto.randomUUID(),
@@ -49,6 +51,15 @@ describe("invites router", () => {
   describe("GET /api/invites/:token", () => {
     it("returns valid=true for valid invitation", async () => {
       const invite = await createInvite();
+      const res = await authFetch(`/api/invites/${invite.token}`);
+      expect(res.status).toBe(200);
+      const data = await res.json();
+      expect(data.valid).toBe(true);
+      expect(data.role).toBe("member");
+    });
+
+    it("returns valid=true for non-expiring invitation", async () => {
+      const invite = await createInvite({ noExpiry: true });
       const res = await authFetch(`/api/invites/${invite.token}`);
       expect(res.status).toBe(200);
       const data = await res.json();
@@ -255,6 +266,58 @@ describe("invites router", () => {
       const responses = await Promise.all([
         accept("first@example.com"),
         accept("second@example.com"),
+      ]);
+      expect(responses.map((res) => res.status).sort()).toEqual([200, 400]);
+    });
+
+    it("creates a user from a non-expiring invitation and marks it used", async () => {
+      const invite = await createInvite({ noExpiry: true });
+      const res = await authFetch("/api/invites/accept", {
+        method: "POST",
+        body: JSON.stringify({
+          token: invite.token,
+          name: "Permanent Invite User",
+          email: "permanent@example.com",
+          password: "securepassword123",
+        }),
+      });
+      expect(res.status).toBe(200);
+      const data = await res.json();
+      expect(data.success).toBe(true);
+      expect(data.userId).toBeDefined();
+
+      // Still one-time use: second validation/acceptance is rejected.
+      const check = await authFetch(`/api/invites/${invite.token}`);
+      expect((await check.json()).valid).toBe(false);
+
+      const second = await authFetch("/api/invites/accept", {
+        method: "POST",
+        body: JSON.stringify({
+          token: invite.token,
+          name: "Second User",
+          email: "second-perm@example.com",
+          password: "securepassword123",
+        }),
+      });
+      expect(second.status).toBe(400);
+    });
+
+    it("allows only one concurrent acceptance of a non-expiring token", async () => {
+      const invite = await createInvite({ noExpiry: true });
+      const accept = (email: string) =>
+        authFetch("/api/invites/accept", {
+          method: "POST",
+          body: JSON.stringify({
+            token: invite.token,
+            name: "Concurrent User",
+            email,
+            password: "securepassword123",
+          }),
+        });
+
+      const responses = await Promise.all([
+        accept("perm-first@example.com"),
+        accept("perm-second@example.com"),
       ]);
       expect(responses.map((res) => res.status).sort()).toEqual([200, 400]);
     });

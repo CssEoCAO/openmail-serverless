@@ -608,7 +608,7 @@ export interface Invite {
   token: string;
   role: string;
   email: string | null;
-  expiresAt: number;
+  expiresAt: number | null;
   usedBy: string | null;
   usedAt: number | null;
   createdBy: string;
@@ -635,9 +635,22 @@ export interface InviteInfo {
 export async function createInvite(data: {
   role: "admin" | "member";
   email?: string;
-  expiresInDays?: number;
+  expiresInDays?: number | null;
 }): Promise<Invite> {
   return apiFetch<Invite>("/api/admin/invites", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+}
+
+export async function createUser(data: {
+  name: string;
+  email: string;
+  password: string;
+  role: "admin" | "member";
+}): Promise<User> {
+  return apiFetch<User>("/api/admin/users", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),

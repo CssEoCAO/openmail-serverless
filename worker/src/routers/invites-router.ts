@@ -1,5 +1,5 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
-import { and, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, or, sql } from "drizzle-orm";
 import { invitations } from "../db/invitations.schema";
 import { users } from "../db/auth.schema";
 import { publicAuthFailure } from "../lib/public-error";
@@ -61,8 +61,11 @@ invitesRouter.openapi(validateInviteRoute, async (c) => {
   }
 
   const now = new Date();
-  const expiresAt = asDate(invite.expiresAt);
-  if (invite.usedBy || invite.usedAt || expiresAt < now) {
+  if (
+    invite.usedBy ||
+    invite.usedAt ||
+    (invite.expiresAt !== null && asDate(invite.expiresAt) < now)
+  ) {
     return c.json({ valid: false }, 200);
   }
 
@@ -106,8 +109,7 @@ invitesRouter.openapi(acceptInviteRoute, async (c) => {
   }
 
   const now = new Date();
-  const expiresAt = asDate(invite.expiresAt);
-  if (expiresAt < now) {
+  if (invite.expiresAt !== null && asDate(invite.expiresAt) < now) {
     return c.json({ error: "Invitation has expired" }, 400);
   }
 
@@ -133,7 +135,7 @@ invitesRouter.openapi(acceptInviteRoute, async (c) => {
       and(
         eq(invitations.token, token),
         isNull(invitations.usedBy),
-        gt(invitations.expiresAt, claimAt),
+        or(isNull(invitations.expiresAt), gt(invitations.expiresAt, claimAt)),
         isNull(invitations.usedAt),
       ),
     )

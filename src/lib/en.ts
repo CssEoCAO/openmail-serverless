@@ -921,4 +921,28 @@ export const EN: Record<string, string> = {
   "As conversas desse endereço somem da caixa, e o que chegar dele vai para o Spam (fica 30 dias).":
     "This address's conversations disappear from the inbox, and anything it sends goes to Spam (kept 30 days).",
   "O servidor recusou o bloqueio.": "The server refused the block.",
+  // Usuários e convites sem validade
+  "Adicione ou convide pessoas, defina o papel de cada uma e veja quem já tem passkey.":
+    "Add or invite people, set each one's role and see who already has a passkey.",
+  "Adicionar usuário": "Add user",
+  "Pelo menos 8 caracteres. A pessoa entra com e-mail e senha no primeiro acesso.":
+    "At least 8 characters. The person signs in with email and password on first access.",
+  "Não deu para adicionar o usuário.": "Couldn't add the user.",
+  "Não deu para criar o convite.": "Couldn't create the invite.",
+  Validade: "Expiration",
+  "Sem validade": "No expiration",
+  "Não expira até ser usado ou revogado": "Never expires until used or revoked",
+  "Com prazo": "Expires",
+  "Expira em dias": "Expires in days",
+  "Mande este link. Ele não expira até ser usado ou revogado.":
+    "Send this link. It does not expire until used or revoked.",
+  "sem validade": "no expiration",
+  "expira {0}": "expires {0}",
+  "aceito em {0}": "accepted on {0}",
+  aceito: "accepted",
+  administrador: "administrator",
+  membro: "member",
+  "Link copiado": "Link copied",
+  "Informe um prazo entre 1 e 30 dias.":
+    "Enter an expiration between 1 and 30 days.",
 };
