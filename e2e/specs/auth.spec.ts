@@ -7,7 +7,7 @@
 //  - beforeAll wipes BetterAuth tables so the setup wizard is available.
 //  - afterAll recreates admin + member so downstream specs continue to work.
 import { test, expect } from "../fixtures/test";
-import { request } from "@playwright/test";
+import { request, type Page } from "@playwright/test";
 import { resolve } from "node:path";
 import { wipeUsers } from "../support/reset-db";
 import {
@@ -23,6 +23,18 @@ import { TEST_IDS } from "../support/selectors";
 
 // Override storageState — start every test in this file unauthenticated.
 test.use({ storageState: { cookies: [], origins: [] } });
+
+async function ensurePasswordMode(page: Page) {
+  const emailInput = page.getByLabel("Email");
+  const switchBtn = page.getByRole("button", {
+    name: "Sign in with email and password",
+  });
+  await expect(emailInput.or(switchBtn)).toBeVisible();
+  if (await switchBtn.isVisible()) {
+    await switchBtn.click();
+  }
+  await expect(emailInput).toBeVisible();
+}
 
 test.describe.serial("auth flow", () => {
   test.beforeAll(() => {
@@ -85,9 +97,7 @@ test.describe.serial("auth flow", () => {
 
     if (page.url().includes("/login")) {
       // Auto-login did not succeed — log in manually via the password form.
-      await page
-        .getByRole("button", { name: "Sign in with email and password" })
-        .click();
+      await ensurePasswordMode(page);
       await page.getByLabel("Email").fill(ADMIN.email);
       await page.getByLabel("Password").fill(ADMIN.password);
       await page.getByRole("button", { name: "Sign in", exact: true }).click();
@@ -102,10 +112,7 @@ test.describe.serial("auth flow", () => {
     // Log in via the login page first (the previous test's page session is gone).
     await page.goto("/login");
 
-    // Default mode is passkey — switch to password mode.
-    await page
-      .getByRole("button", { name: "Sign in with email and password" })
-      .click();
+    await ensurePasswordMode(page);
 
     await page.getByLabel("Email").fill(ADMIN.email);
     await page.getByLabel("Password").fill(ADMIN.password);
@@ -124,9 +131,7 @@ test.describe.serial("auth flow", () => {
     await expect(page).toHaveURL(/\/login/);
 
     // Log back in with correct credentials.
-    await page
-      .getByRole("button", { name: "Sign in with email and password" })
-      .click();
+    await ensurePasswordMode(page);
     await page.getByLabel("Email").fill(ADMIN.email);
     await page.getByLabel("Password").fill(ADMIN.password);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
@@ -138,10 +143,7 @@ test.describe.serial("auth flow", () => {
   test("login with wrong password shows error", async ({ page }) => {
     await page.goto("/login");
 
-    // Switch to password mode.
-    await page
-      .getByRole("button", { name: "Sign in with email and password" })
-      .click();
+    await ensurePasswordMode(page);
 
     await page.getByLabel("Email").fill(ADMIN.email);
     await page.getByLabel("Password").fill("totally-wrong-password");

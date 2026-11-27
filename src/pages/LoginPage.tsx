@@ -14,11 +14,13 @@ import {
 import { useBranding } from "@/lib/branding";
 import { tx } from "@/lib/i18n";
 export default function LoginPage() {
-  const { passkeyRequired } = useBranding();
+  const { passkeyRequired, loaded: brandingLoaded } = useBranding();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [setupRequired, setSetupRequired] = useState<boolean | null>(null);
-  const [mode, setMode] = useState<"passkey" | "password">("passkey");
+  const [modeOverride, setModeOverride] = useState<
+    "passkey" | "password" | null
+  >(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
 
@@ -38,13 +40,15 @@ export default function LoginPage() {
     };
   }, []);
 
-  if (setupRequired === null) {
+  if (setupRequired === null || !brandingLoaded) {
     return <p className="text-sm text-text-tertiary">{tx("Carregando…")}</p>;
   }
 
   if (setupRequired) {
     return <Navigate to="/onboarding" replace />;
   }
+
+  const mode = modeOverride ?? (passkeyRequired ? "passkey" : "password");
 
   async function handlePasskeyLogin() {
     setLoading(true);
@@ -114,7 +118,7 @@ export default function LoginPage() {
             type="button"
             onClick={() => {
               setError("");
-              setMode("password");
+              setModeOverride("password");
             }}
             className={botaoSecundario}
           >
@@ -162,9 +166,9 @@ export default function LoginPage() {
             type="button"
             onClick={() => {
               setError("");
-              setMode("passkey");
+              setModeOverride("passkey");
             }}
-            className="text-center text-xs text-text-tertiary hover:text-text-primary"
+            className="min-h-10 py-2 text-center text-xs text-text-tertiary hover:text-text-primary"
           >
             {tx("Entrar com passkey")}
           </button>

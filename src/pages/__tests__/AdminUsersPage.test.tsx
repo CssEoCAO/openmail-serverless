@@ -236,4 +236,70 @@ describe("AdminUsersPage", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("User already exists.");
   });
+
+  it("renders a claimed or deleted-user invite (usedAt set, usedBy null) as accepted", async () => {
+    mFetchInvites.mockResolvedValue([
+      {
+        ...NEVER_EXPIRES_INVITE,
+        id: "inv-claimed",
+        email: "claimed@example.com",
+        usedBy: null,
+        usedAt: 1_700_000_500,
+      },
+    ]);
+
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByText("claimed@example.com")).toBeTruthy();
+    });
+    expect(screen.getByText(/^(aceito|accepted)$/i)).toBeTruthy();
+    expect(screen.queryByText(/^(aberto|open)$/i)).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /mais ações|more actions/i }),
+    ).toBeNull();
+  });
+
+  it("shows an error alert and refreshes invites when revoke returns 409", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    mFetchInvites
+      .mockResolvedValueOnce([NEVER_EXPIRES_INVITE])
+      .mockResolvedValueOnce([
+        {
+          ...NEVER_EXPIRES_INVITE,
+          usedAt: 1_700_000_500,
+        },
+      ]);
+    mRevokeInvite.mockRejectedValue(
+      new Error("Invitation acceptance already in progress"),
+    );
+
+    try {
+      renderPage();
+      await waitFor(() => {
+        expect(screen.getByText("forever@example.com")).toBeTruthy();
+      });
+
+      const menuTrigger = screen.getByRole("button", {
+        name: /mais ações|more actions/i,
+      });
+      fireEvent.keyDown(menuTrigger, { key: "Enter" });
+
+      const revokeItem = await screen.findByRole("menuitem", {
+        name: /revogar convite|revoke invite/i,
+      });
+      fireEvent.click(revokeItem);
+
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toContain(
+        "Invitation acceptance already in progress",
+      );
+      await waitFor(() => {
+        expect(mFetchInvites).toHaveBeenCalledTimes(2);
+      });
+      expect(screen.getByText(/^(aceito|accepted)$/i)).toBeTruthy();
+    } finally {
+      confirmSpy.mockRestore();
+    }
+  });
 });

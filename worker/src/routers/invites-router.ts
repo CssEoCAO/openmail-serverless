@@ -121,6 +121,19 @@ invitesRouter.openapi(acceptInviteRoute, async (c) => {
     return c.json({ error: "Email does not match the invitation" }, 400);
   }
 
+  // Reject already-registered emails before claiming `usedAt`. Otherwise a
+  // duplicate email causes `createUser` to throw while the catch block's
+  // follow-up lookup finds the pre-existing account and leaves the invite
+  // permanently wedged (`usedAt` set, `usedBy` null).
+  const existingUser = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(sql`lower(${users.email}) = ${email.toLowerCase()}`)
+    .limit(1);
+  if (existingUser.length > 0) {
+    return c.json({ error: "User already exists. Use another email." }, 400);
+  }
+
   // Claim the token before creating the account. A read-then-create flow lets
   // two concurrent requests both observe an unused invitation and create two
   // accounts. `usedAt` doubles as a permanent claim marker. It is deliberately
@@ -156,14 +169,27 @@ invitesRouter.openapi(acceptInviteRoute, async (c) => {
       body: { email, password, name, role: invite.role },
     });
   } catch (err) {
-    // Better Auth can throw after an ambiguous D1 response. Release the claim
-    // only when a follow-up read proves no account with this email exists.
-    const created = await db
-      .select({ id: users.id })
-      .from(users)
-      .where(sql`lower(${users.email}) = ${email.toLowerCase()}`)
-      .limit(1);
-    if (created.length === 0) {
+    // This route is public — the visitor is not signed in — so only
+    // better-auth's own form-facing text may be forwarded. See
+    // lib/public-error.ts for what that means and why.
+    const failure = publicAuthFailure(
+      err,
+      "Account creation failed. Please try again.",
+    );
+    // Better Auth throws 4xx `APIError` (`failure.internal === null`) before
+    // inserting a user (e.g. a concurrent duplicate email). For internal or
+    // ambiguous D1 errors, release the claim only when a follow-up read proves
+    // no account with this email exists.
+    const shouldRelease =
+      failure.internal === null ||
+      (
+        await db
+          .select({ id: users.id })
+          .from(users)
+          .where(sql`lower(${users.email}) = ${email.toLowerCase()}`)
+          .limit(1)
+      ).length === 0;
+    if (shouldRelease) {
       await db
         .update(invitations)
         .set({ usedAt: null })
@@ -175,13 +201,6 @@ invitesRouter.openapi(acceptInviteRoute, async (c) => {
           ),
         );
     }
-    // This route is public — the visitor is not signed in — so only
-    // better-auth's own form-facing text may be forwarded. See
-    // lib/public-error.ts for what that means and why.
-    const failure = publicAuthFailure(
-      err,
-      "Account creation failed. Please try again.",
-    );
     if (failure.internal !== null) {
       console.error(`[invites] account creation failed: ${failure.internal}`);
     }

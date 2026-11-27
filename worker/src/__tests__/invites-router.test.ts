@@ -220,6 +220,57 @@ describe("invites router", () => {
       const body = (await res.json()) as { error: string };
       expect(body.error).toMatch(/already exist/i);
       expect(body.error).not.toMatch(/try again/i);
+
+      // The rejected attempt must not burn the invitation.
+      const stillValid = await authFetch(`/api/invites/${second.token}`);
+      expect((await stillValid.json()).valid).toBe(true);
+    });
+
+    it("does not burn a non-expiring invite when an existing email is submitted", async () => {
+      await createTestUser({
+        id: "existing-member-1",
+        email: "existing-member@example.com",
+      });
+      const invite = await createInvite({ noExpiry: true });
+
+      const dupRes = await authFetch("/api/invites/accept", {
+        method: "POST",
+        body: JSON.stringify({
+          token: invite.token,
+          name: "Duplicate",
+          email: "Existing-Member@Example.com",
+          password: "securepassword123",
+        }),
+      });
+      expect(dupRes.status).toBe(400);
+      const dupBody = (await dupRes.json()) as { error: string };
+      expect(dupBody.error).toMatch(/already exist/i);
+
+      // Token must still be valid and unclaimed in the database.
+      const check = await authFetch(`/api/invites/${invite.token}`);
+      expect((await check.json()).valid).toBe(true);
+
+      const db = getDb();
+      const { eq } = await import("drizzle-orm");
+      const row = await db
+        .select()
+        .from(invitations)
+        .where(eq(invitations.token, invite.token))
+        .get();
+      expect(row?.usedAt).toBeNull();
+      expect(row?.usedBy).toBeNull();
+
+      // The same invite can still be accepted with a fresh email.
+      const okRes = await authFetch("/api/invites/accept", {
+        method: "POST",
+        body: JSON.stringify({
+          token: invite.token,
+          name: "Fresh Member",
+          email: "fresh-after-dup@example.com",
+          password: "securepassword123",
+        }),
+      });
+      expect(okRes.status).toBe(200);
     });
 
     it("accepts when email matches invite email", async () => {

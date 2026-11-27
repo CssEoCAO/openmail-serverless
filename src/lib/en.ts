@@ -928,7 +928,10 @@ export const EN: Record<string, string> = {
   "Pelo menos 8 caracteres. A pessoa entra com e-mail e senha no primeiro acesso.":
     "At least 8 characters. The person signs in with email and password on first access.",
   "Não deu para adicionar o usuário.": "Couldn't add the user.",
+  "Não deu para atualizar o papel.": "Couldn't update the role.",
+  "Não deu para excluir o usuário.": "Couldn't delete the user.",
   "Não deu para criar o convite.": "Couldn't create the invite.",
+  "Não deu para revogar o convite.": "Couldn't revoke the invite.",
   Validade: "Expiration",
   "Sem validade": "No expiration",
   "Não expira até ser usado ou revogado": "Never expires until used or revoked",

@@ -62,7 +62,7 @@ function relativeTime(ts: number): string {
 
 type InviteStatus = "pending" | "used" | "expired";
 function inviteStatus(invite: Invite): InviteStatus {
-  if (invite.usedBy) return "used";
+  if (invite.usedBy || invite.usedAt) return "used";
   if (invite.expiresAt !== null && invite.expiresAt * 1000 < Date.now())
     return "expired";
   return "pending";
@@ -113,6 +113,7 @@ export default function AdminUsersPage() {
   const [inviteError, setInviteError] = useState("");
   const [copied, setCopied] = useState(false);
   const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState("");
 
   async function loadData() {
     setLoading(true);
@@ -213,20 +214,50 @@ export default function AdminUsersPage() {
   }
 
   async function handleRoleChange(userId: string, role: "admin" | "member") {
-    await updateUserRole(userId, role);
-    await loadData();
+    setActionError("");
+    try {
+      await updateUserRole(userId, role);
+      await loadData();
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : tx("Não deu para atualizar o papel."),
+      );
+      await loadData();
+    }
   }
 
   async function handleDelete(userId: string) {
     if (!confirm(tx("Excluir este usuário? Não dá para desfazer."))) return;
-    await deleteUser(userId);
-    await loadData();
+    setActionError("");
+    try {
+      await deleteUser(userId);
+      await loadData();
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : tx("Não deu para excluir o usuário."),
+      );
+      await loadData();
+    }
   }
 
   async function handleRevoke(inviteId: string) {
     if (!confirm(tx("Revogar este convite? Não dá para desfazer."))) return;
-    await revokeInvite(inviteId);
-    await loadData();
+    setActionError("");
+    try {
+      await revokeInvite(inviteId);
+      await loadData();
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : tx("Não deu para revogar o convite."),
+      );
+      await loadData();
+    }
   }
 
   return (
@@ -539,6 +570,23 @@ export default function AdminUsersPage() {
       />
 
       <div className="max-w-4xl space-y-6">
+        {actionError && (
+          <div
+            role="alert"
+            className="flex items-start justify-between gap-3 rounded-[8px] border border-destructive/30 bg-destructive/10 px-4 py-3 text-xs text-destructive"
+          >
+            <p className="min-w-0 flex-1 break-words">{actionError}</p>
+            <button
+              type="button"
+              onClick={() => setActionError("")}
+              aria-label={tx("Fechar aviso")}
+              className="shrink-0 font-medium underline-offset-2 hover:underline"
+            >
+              {tx("Fechar")}
+            </button>
+          </div>
+        )}
+
         {/* --- Members --- */}
         <section className="overflow-hidden rounded-[8px] bg-card ring-1 ring-border">
           <div className="border-b border-border px-5 py-4">
