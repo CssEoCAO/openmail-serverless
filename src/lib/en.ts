@@ -945,4 +945,9 @@ export const EN: Record<string, string> = {
   "Link copiado": "Link copied",
   "Informe um prazo entre 1 e 30 dias.":
     "Enter an expiration between 1 and 30 days.",
+  // Passkey opcional
+  "Use a passkey deste aparelho.": "Use the passkey on this device.",
+  "Entre com seu e-mail e senha.": "Sign in with your email and password.",
+  "Cadastre uma passkey neste aparelho para entrar sem senha (digital, rosto ou chave de segurança).":
+    "Register a passkey on this device to sign in without a password (fingerprint, face or security key).",
 };

@@ -3,7 +3,7 @@ import { inArray } from "drizzle-orm";
 import { appSettings } from "../db/app-settings.schema";
 import { resolveBrandName } from "../lib/brand-name";
 import { json200Response } from "../lib/helpers";
-import { isDevEnvironment } from "../lib/is-dev";
+import { isPasskeyRequired } from "../lib/is-dev";
 import type { Variables } from "../variables";
 
 export const bootstrapRouter = new OpenAPIHono<{
@@ -69,7 +69,7 @@ bootstrapRouter.openapi(configRoute, async (c) => {
   const webmcpEnabled =
     rows.find((r) => r.key === "webmcp_enabled")?.value !== "false";
   return c.json({
-    passkeyRequired: !isDevEnvironment(c.env),
+    passkeyRequired: isPasskeyRequired(c.env),
     brandName,
     webmcpEnabled,
   });

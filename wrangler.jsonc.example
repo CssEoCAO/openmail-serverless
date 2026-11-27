@@ -118,8 +118,13 @@
     // Who you are and who really writes to you, in two lines: it opens the AI
     // classifier's prompt. Unset, a generic small-company description is used.
     // "SPAM_AI_CONTEXT": "Você classifica e-mails que chegam nas caixas de <empresa>, que <faz o quê>.\nQuem escreve de verdade: <clientes, parceiros, plataformas…>"
+    /* passkey policy (optional) */
+    // Passkey registration is required in production by default. Set to "false"
+    // to make passkeys optional and allow email+password access without forcing
+    // WebAuthn registration (password sign-in rate limiting remains active).
+    // "REQUIRE_PASSKEY": "true",
     // DO NOT set DISABLE_PASSKEY_GATE in production. It's intended for local
     // dev only (see .dev.vars.example) and turns off the server-side passkey
-    // requirement for /api/* when set to "true".
+    // requirement on loopback hosts when set to "true".
   }
 }

@@ -53,7 +53,7 @@ import type { MiddlewareHandler } from "hono";
 import { injectAllowedInboxes } from "./middleware/inject-allowed-inboxes";
 import { requirePasskey } from "./middleware/require-passkey";
 import { passkeys } from "./db/auth.schema";
-import { isDevEnvironment } from "./lib/is-dev";
+import { isDevEnvironment, isPasskeyRequired } from "./lib/is-dev";
 import { registerMcpRoutes } from "./mcp/http";
 import {
   BEARER_AUTH_SCHEME,
@@ -179,7 +179,7 @@ app.post("/api/auth/sign-in/email", async (c, next) => {
     await reserveBudget(db, shard, 1, 30, 86400);
   }
   const response = await createAuth(c.env).handler(c.req.raw);
-  if (!response.ok) return response;
+  if (!response.ok || !isPasskeyRequired(c.env)) return response;
   const login = (await response.clone().json()) as {
     user?: { id?: string };
     token?: string;

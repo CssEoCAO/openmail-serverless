@@ -11,8 +11,10 @@ import {
   rotuloPublico,
 } from "@/components/Publico";
 
+import { useBranding } from "@/lib/branding";
 import { tx } from "@/lib/i18n";
 export default function LoginPage() {
+  const { passkeyRequired } = useBranding();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [setupRequired, setSetupRequired] = useState<boolean | null>(null);
@@ -89,8 +91,10 @@ export default function LoginPage() {
       titulo={tx("Entrar")}
       subtitulo={
         mode === "passkey"
-          ? "Use a passkey deste aparelho."
-          : tx("Conta sem passkey: entre com e-mail e senha.")
+          ? tx("Use a passkey deste aparelho.")
+          : passkeyRequired
+            ? tx("Conta sem passkey: entre com e-mail e senha.")
+            : tx("Entre com seu e-mail e senha.")
       }
     >
       {error && <ErroPublico>{error}</ErroPublico>}

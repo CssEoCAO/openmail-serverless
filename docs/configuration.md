@@ -24,6 +24,7 @@ Your Cloudflare Workers configuration. Created from `wrangler.jsonc.example`. Th
   sends you to the production callback.
 - `vars.TRUSTED_ORIGINS` — CORS allowed origins
 - `vars.COOKIE_PREFIX` — Prefix for better-auth session cookies
+- `vars.REQUIRE_PASSKEY` — Optional (`"true"` by default). Set to `"false"` to make WebAuthn passkeys optional on a hosted deployment so users can sign in and use the UI, API, API keys and MCP with email + password only (password sign-in rate limiting remains active).
 - `vars.VAPID_PUBLIC_KEY` / `vars.VAPID_SUBJECT` — public VAPID config for
   browser push notifications. Generate with `yarn vapid:generate` and store
   the private key via `wrangler secret put VAPID_PRIVATE_KEY`. Leave blank

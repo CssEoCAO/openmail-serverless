@@ -5,7 +5,7 @@ import { apiKeys } from "../db/api-keys.schema";
 import { passkeys } from "../db/auth.schema";
 import { json200Response, json201Response } from "../lib/helpers";
 import { hashKey } from "../lib/crypto";
-import { isDevEnvironment } from "../lib/is-dev";
+import { isPasskeyRequired } from "../lib/is-dev";
 import type { Variables } from "../variables";
 import { bearerSecurity } from "../lib/openapi-auth";
 
@@ -80,11 +80,11 @@ apiKeysRouter.openapi(createKeyRoute, async (c) => {
   const db = c.get("db");
   const user = c.get("user");
 
-  // API keys are long-lived credentials, so issuance must be gated on the
-  // same passkey guarantee we enforce for session-cookie users. Otherwise a
-  // password-only user could mint a key and sidestep the passkey requirement
-  // entirely. Dev mode stays permissive for local testing.
-  if (!isDevEnvironment(c.env)) {
+  // API keys are long-lived credentials, so when passkeys are required,
+  // issuance is gated on the same passkey guarantee we enforce for
+  // session-cookie users. Local dev and instances with REQUIRE_PASSKEY="false"
+  // stay permissive.
+  if (isPasskeyRequired(c.env)) {
     const pkRows = await db
       .select({ id: passkeys.id })
       .from(passkeys)

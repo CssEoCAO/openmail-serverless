@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Direct user creation and non-expiring invites.** Administrators can now add users directly from `/admin/users` (`POST /api/admin/users` with name, email, password and role) without going through an invite link, and can create invite links with no expiration (`expiresInDays: null`, default in the invite dialog, valid until accepted or revoked) alongside the optional 1–30 day window. Pending invites can also have their link copied from the invites list. Requires migration `0044_nullable_invitation_expiry`.
+- **Optional passkey mode (`REQUIRE_PASSKEY="false"`).** Hosted deployments can set `vars.REQUIRE_PASSKEY="false"` to make WebAuthn passkeys optional across the UI, `/api/*`, API-key issuance, `/api/auth/admin/*` and `/mcp`, while keeping password sign-in rate limiting active and keeping passkey enforcement on by default (`REQUIRE_PASSKEY` unset or `"true"`).
 
 ### Changed
 

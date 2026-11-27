@@ -13,7 +13,7 @@ import { parseScopes } from "../auth/scopes";
 import { users, passkeys, oauthClients } from "../db/auth.schema";
 import { readBrandName } from "../lib/brand-name";
 import { resolveAllowedInboxes } from "../lib/inbox-permissions";
-import { isDevEnvironment } from "../lib/is-dev";
+import { isPasskeyRequired } from "../lib/is-dev";
 import { buildMcpServer } from "./server";
 import {
   MCP_PATH,
@@ -154,9 +154,9 @@ export function registerMcpRoutes(app: App) {
 
     // Same rule requirePasskey enforces on /api/*. /mcp sits outside that
     // middleware, and MCP grants strictly more than the web API does (send and
-    // delete), so exempting it would make "passkey registration is required to
-    // access data" false for the most powerful surface.
-    if (!isDevEnvironment(c.env)) {
+    // delete), so when passkey registration is required on the instance it is
+    // enforced here too.
+    if (isPasskeyRequired(c.env)) {
       const pk = await db
         .select({ id: passkeys.id })
         .from(passkeys)

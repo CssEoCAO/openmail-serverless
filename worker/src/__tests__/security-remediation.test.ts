@@ -295,5 +295,27 @@ describe("security remediation", () => {
     expect(valid.status).toBe(403);
     expect(valid.headers.get("set-cookie")).toBeNull();
     expect(await getDb().select().from(sessions)).toHaveLength(0);
+
+    // When REQUIRE_PASSKEY="false", password sign-in is permitted even for an
+    // account that has registered a passkey.
+    const optionalPasskey = await worker.fetch(
+      new Request(`${BASE_URL}/api/auth/sign-in/email`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: BASE_URL,
+          "cf-connecting-ip": "198.51.100.42",
+        },
+        body: JSON.stringify({ email: creds.email, password: creds.password }),
+      }),
+      {
+        ...env,
+        DISABLE_PASSKEY_GATE: "false",
+        REQUIRE_PASSKEY: "false",
+      } as any,
+      {} as any,
+    );
+    expect(optionalPasskey.status).toBe(200);
+    expect(optionalPasskey.headers.get("set-cookie")).not.toBeNull();
   });
 });

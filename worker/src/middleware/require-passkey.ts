@@ -1,7 +1,7 @@
 import type { MiddlewareHandler } from "hono";
 import { eq } from "drizzle-orm";
 import { passkeys } from "../db/auth.schema";
-import { isDevEnvironment } from "../lib/is-dev";
+import { isPasskeyRequired } from "../lib/is-dev";
 import type { Variables } from "../variables";
 
 /**
@@ -12,17 +12,16 @@ import type { Variables } from "../variables";
  * counterpart so passkey registration is actually required to access data.
  *
  * API-key authenticated requests are allowed through: issuance of an API key
- * already requires a passkey (see api-keys-router), so the holder must have
- * had one when the key was minted.
+ * already requires a passkey when the policy is enabled (see api-keys-router).
  *
- * Local development is exempt so the dev-mode client-side skip (see App.tsx)
- * doesn't get stopped at the server boundary.
+ * Local development and hosted deployments that set `REQUIRE_PASSKEY="false"`
+ * skip the gate so email+password login works without registering a passkey.
  */
 export const requirePasskey: MiddlewareHandler<{
   Bindings: CloudflareBindings;
   Variables: Variables;
 }> = async (c, next) => {
-  if (isDevEnvironment(c.env)) return next();
+  if (!isPasskeyRequired(c.env)) return next();
   if (c.get("authMethod") === "apiKey") return next();
 
   const user = c.get("user");

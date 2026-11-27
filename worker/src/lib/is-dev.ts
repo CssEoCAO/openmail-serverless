@@ -29,6 +29,29 @@ export function isDevEnvironment(env: CloudflareBindings | undefined): boolean {
 }
 
 /**
+ * Returns true when the instance requires users to register a WebAuthn passkey
+ * before using the web UI, REST API, API-key issuance, admin routes or MCP.
+ *
+ * Defaults to true (secure by default). Local loopback dev bypasses it via
+ * `isDevEnvironment(env)`. Hosted deployments can explicitly make passkeys
+ * optional by setting `REQUIRE_PASSKEY="false"` in their Wrangler `vars`.
+ * `DISABLE_PASSKEY_GATE` stays loopback-only so a copied dev var never
+ * accidentally relaxes a hosted deployment.
+ */
+export function isPasskeyRequired(
+  env: CloudflareBindings | undefined,
+): boolean {
+  if (isDevEnvironment(env)) return false;
+  const runtime = env as
+    | (CloudflareBindings & { REQUIRE_PASSKEY?: string })
+    | undefined;
+  if (runtime?.REQUIRE_PASSKEY?.trim().toLowerCase() === "false") {
+    return false;
+  }
+  return true;
+}
+
+/**
  * Returns true when the worker is running in "demo" mode — a stripped-down
  * deploy that only talks to D1 (and R2 if present), skipping queue
  * enqueues and outbound email sends. Intended for sample/preview deployments
