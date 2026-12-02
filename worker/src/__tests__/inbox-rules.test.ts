@@ -22,8 +22,10 @@ import { attachments } from "../db/attachments.schema";
 import { spamEmails } from "../db/spam.schema";
 import { blocklist } from "../db/blocklist.schema";
 import { senderIdentities } from "../db/sender-identities.schema";
+import { sentEmails } from "../db/sent-emails.schema";
 import { sequences } from "../db/sequences.schema";
 import { sequenceEnrollments } from "../db/sequence-enrollments.schema";
+import { CloudflareSender, ResendSender } from "../lib/email-sender";
 import { setWebhookConfig } from "../lib/webhook-config";
 import {
   applyMigrations,
@@ -82,7 +84,12 @@ function buildRawEmail(opts: {
   ].join("\r\n");
 }
 
-function fakeMessage(raw: string, from: string, to: string) {
+function fakeMessage(
+  raw: string,
+  from: string,
+  to: string,
+  envelopeHeaders?: Record<string, string>,
+) {
   const bytes = new TextEncoder().encode(raw);
   const setReject = vi.fn();
   return {
@@ -90,7 +97,7 @@ function fakeMessage(raw: string, from: string, to: string) {
       raw: new Response(bytes).body!,
       from,
       to,
-      headers: new Headers(),
+      headers: new Headers(envelopeHeaders),
       rawSize: bytes.byteLength,
       setReject,
       forward: vi.fn(),
@@ -733,5 +740,334 @@ describe("inbox rules in email-handler", () => {
     expect(person.totalCount).toBe(1);
     // Live side effects (DO fan-out) were scheduled for normal mail.
     expect(waitUntilCalls.length).toBeGreaterThan(0);
+  });
+
+  it("prevents an unknown spammer from poisoning sender history via an auto_read inbox", async () => {
+    await createTestUser({ role: "admin" });
+    await seedRule({
+      id: "r-auto-noreply",
+      pattern: "no-reply@",
+      matchType: "prefix",
+      action: "auto_read",
+    });
+
+    const aiRun = vi.fn().mockResolvedValue({
+      response: JSON.stringify({
+        categoria: "prospeccao",
+        confianca: 0.96,
+        motivo: "Prospeccao comercial fria",
+      }),
+    });
+    const doFetch = vi.fn();
+    const customEnv = envWithOverrides({
+      AI: { run: aiRun },
+      NOTIFICATIONS_HUB: {
+        idFromName: () => "hub-id",
+        get: () => ({ fetch: doFetch }),
+      },
+    });
+
+    // Step 1: Brand-new DMARC-pass spammer emails the auto_read inbox first.
+    const spamAuth =
+      "Authentication-Results: mx.cloudflare.net; spf=pass; dkim=pass; dmarc=pass header.from=agency.example";
+    const step1Raw = buildRawEmail({
+      from: "pitch@agency.example",
+      to: "no-reply@example.com",
+      subject: "Boost your SEO today",
+      text: "Generic cold outreach offer",
+      messageId: "<spam-step1@agency.example>",
+      extraHeaders: [spamAuth],
+    });
+    const wait1: Promise<unknown>[] = [];
+    await handleEmail(
+      fakeMessage(step1Raw, "pitch@agency.example", "no-reply@example.com")
+        .message,
+      customEnv,
+      fakeCtx(wait1),
+    );
+    await Promise.allSettled(wait1);
+
+    expect(aiRun).toHaveBeenCalledTimes(1);
+    expect(await getDb().select().from(emails)).toHaveLength(0);
+    expect(await getDb().select().from(people)).toHaveLength(0);
+    const spamAfter1 = await getDb().select().from(spamEmails);
+    expect(spamAfter1).toHaveLength(1);
+    expect(spamAfter1[0].category).toBe("prospeccao");
+
+    // Step 2: Same sender emails a normal inbox; must be quarantined as repeat
+    // spammer (reincidente) without running AI again and without pushing.
+    const step2Raw = buildRawEmail({
+      from: "pitch@agency.example",
+      to: "contact@example.com",
+      subject: "Boost your SEO today",
+      text: "Generic cold outreach offer",
+      messageId: "<spam-step2@agency.example>",
+      extraHeaders: [spamAuth],
+    });
+    const wait2: Promise<unknown>[] = [];
+    await handleEmail(
+      fakeMessage(step2Raw, "pitch@agency.example", "contact@example.com")
+        .message,
+      customEnv,
+      fakeCtx(wait2),
+    );
+    await Promise.allSettled(wait2);
+
+    expect(aiRun).toHaveBeenCalledTimes(1);
+    expect(await getDb().select().from(emails)).toHaveLength(0);
+    expect(await getDb().select().from(people)).toHaveLength(0);
+    const spamAfter2 = await getDb().select().from(spamEmails);
+    expect(spamAfter2).toHaveLength(2);
+    expect(spamAfter2.map((s) => s.category)).toContain("reincidente");
+    expect(doFetch).not.toHaveBeenCalled();
+  });
+
+  it("checks AI once for a new legitimate sender on auto_read, then skips AI via history on subsequent DMARC-pass mail", async () => {
+    await seedRule({
+      id: "r-auto-dmarc",
+      pattern: "dmarc@",
+      matchType: "prefix",
+      action: "auto_read",
+    });
+
+    const aiRun = vi.fn().mockResolvedValue({
+      response: JSON.stringify({
+        categoria: "legitimo",
+        confianca: 0.99,
+        motivo: "Relatorio DMARC automatizado",
+      }),
+    });
+    const customEnv = envWithOverrides({ AI: { run: aiRun } });
+
+    const raw1 = buildRawEmail({
+      from: "agg@example.com",
+      to: "dmarc@example.com",
+      subject: "Report #1",
+      messageId: "<agg-1@example.com>",
+      extraHeaders: [AUTH_PASS],
+    });
+    const raw2 = buildRawEmail({
+      from: "agg@example.com",
+      to: "dmarc@example.com",
+      subject: "Report #2",
+      messageId: "<agg-2@example.com>",
+      extraHeaders: [AUTH_PASS],
+    });
+
+    await handleEmail(
+      fakeMessage(raw1, "agg@example.com", "dmarc@example.com").message,
+      customEnv,
+      fakeCtx([]),
+    );
+    await handleEmail(
+      fakeMessage(raw2, "agg@example.com", "dmarc@example.com").message,
+      customEnv,
+      fakeCtx([]),
+    );
+
+    expect(aiRun).toHaveBeenCalledTimes(1);
+    const rows = await getDb().select().from(emails);
+    expect(rows).toHaveLength(2);
+    expect(rows.every((r) => r.isRead === 1)).toBe(true);
+    const [person] = await getDb().select().from(people);
+    expect(person.unreadCount).toBe(0);
+    expect(person.totalCount).toBe(2);
+  });
+
+  it("drop rule with populated envelope headers short-circuits before reading message.raw when no reply+ reference exists", async () => {
+    await seedRule({
+      id: "r-drop-fast",
+      pattern: "test-",
+      matchType: "prefix",
+      action: "drop",
+    });
+
+    const rawGetter = vi.fn(() => {
+      throw new Error("message.raw must not be read on fast drop");
+    });
+    const setReject = vi.fn();
+    const message = {
+      from: "scanner@example.net",
+      to: "test-fast@example.com",
+      headers: new Headers({
+        from: "scanner@example.net",
+        to: "test-fast@example.com",
+        subject: "Noise",
+      }),
+      rawSize: 128,
+      setReject,
+      forward: vi.fn(),
+      reply: vi.fn(),
+    } as unknown as ForwardableEmailMessage;
+    Object.defineProperty(message, "raw", { get: rawGetter });
+
+    await handleEmail(
+      message,
+      env as unknown as CloudflareBindings,
+      fakeCtx([]),
+    );
+
+    expect(rawGetter).not.toHaveBeenCalled();
+    expect(setReject).not.toHaveBeenCalled();
+    expect(await getDb().select().from(emails)).toHaveLength(0);
+  });
+
+  it("allows forwarded-reply relays via References even when the inbox has an exact or prefix drop rule, while still dropping spoofed references", async () => {
+    const inbox = "support@example.com";
+    const owner = "owner@example.org";
+    const customer = "customer@example.net";
+    const now = Math.floor(Date.now() / 1000);
+
+    await getDb().insert(senderIdentities).values({
+      email: inbox,
+      displayName: "Support",
+      outboundProvider: "cloudflare",
+      forwardTo: owner,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    vi.spyOn(ResendSender.prototype, "send").mockResolvedValue({
+      id: null,
+      error: {
+        message: "Domain not verified",
+        transient: false,
+      },
+    });
+    const cfSend = vi
+      .spyOn(CloudflareSender.prototype, "send")
+      .mockResolvedValue({ id: "provider-id", error: null });
+
+    const relayEnv = envWithOverrides({
+      EMAIL: {} as SendEmail,
+      EMAIL_PROVIDER_ROUTING: "identity",
+    });
+
+    // Deliver an original customer message before any drop rule exists so a
+    // signed forward-reply alias is issued.
+    const customerAuth =
+      "Authentication-Results: mx.cloudflare.net; dmarc=pass header.from=example.net";
+    const origRaw = buildRawEmail({
+      from: customer,
+      to: inbox,
+      subject: "Need order help",
+      messageId: "<orig-1@example.net>",
+      extraHeaders: [customerAuth],
+    });
+    const origWait: Promise<unknown>[] = [];
+    await handleEmail(
+      fakeMessage(origRaw, customer, inbox, {
+        from: customer,
+        to: inbox,
+        subject: "Need order help",
+      }).message,
+      relayEnv,
+      fakeCtx(origWait),
+    );
+    await Promise.all(origWait);
+    const replyAddress = cfSend.mock.calls[0]?.[0]?.headers?.["Reply-To"];
+    expect(replyAddress).toMatch(/^reply\+/);
+    cfSend.mockClear();
+
+    // 1. Exact drop rule on support@example.com + reply with References in
+    // envelope headers must still relay to the customer.
+    await seedRule({
+      id: "r-drop-exact-support",
+      pattern: inbox,
+      matchType: "exact",
+      action: "drop",
+    });
+
+    const ownerAuth =
+      "Authentication-Results: mx.cloudflare.net; dmarc=pass header.from=example.org";
+    const reply1Raw = buildRawEmail({
+      from: owner,
+      to: inbox,
+      subject: "Re: Need order help",
+      messageId: "<owner-reply-1@example.org>",
+      text: "Handled via exact rule test.",
+      extraHeaders: [
+        ownerAuth,
+        "In-Reply-To: <provider-id@ses.example>",
+        `References: <${replyAddress}> <provider-id@ses.example>`,
+      ],
+    });
+    const reply1 = fakeMessage(reply1Raw, owner, inbox, {
+      from: owner,
+      to: inbox,
+      "in-reply-to": "<provider-id@ses.example>",
+      references: `<${replyAddress}> <provider-id@ses.example>`,
+    });
+    const waitReply1: Promise<unknown>[] = [];
+    await handleEmail(reply1.message, relayEnv, fakeCtx(waitReply1));
+    await Promise.all(waitReply1);
+
+    expect(reply1.setReject).not.toHaveBeenCalled();
+    expect(cfSend).toHaveBeenCalledTimes(1);
+    expect(cfSend.mock.calls[0][0].to).toBe(customer);
+    expect(await getDb().select().from(sentEmails)).toHaveLength(1);
+    expect(await getDb().select().from(emails)).toHaveLength(1);
+    cfSend.mockClear();
+
+    // 2. Prefix drop rule ("support@") + raw-only References (empty envelope
+    // Headers) must also relay cleanly.
+    await getDb()
+      .delete(inboxRules)
+      .where(eq(inboxRules.id, "r-drop-exact-support"));
+    await seedRule({
+      id: "r-drop-prefix-support",
+      pattern: "support@",
+      matchType: "prefix",
+      action: "drop",
+    });
+
+    const reply2Raw = buildRawEmail({
+      from: owner,
+      to: inbox,
+      subject: "Re: Need order help",
+      messageId: "<owner-reply-2@example.org>",
+      text: "Handled via prefix rule test.",
+      extraHeaders: [
+        ownerAuth,
+        `References: <${replyAddress}> <provider-id@ses.example>`,
+      ],
+    });
+    const reply2 = fakeMessage(reply2Raw, owner, inbox);
+    const waitReply2: Promise<unknown>[] = [];
+    await handleEmail(reply2.message, relayEnv, fakeCtx(waitReply2));
+    await Promise.all(waitReply2);
+
+    expect(reply2.setReject).not.toHaveBeenCalled();
+    expect(cfSend).toHaveBeenCalledTimes(1);
+    expect(cfSend.mock.calls[0][0].to).toBe(customer);
+    expect(await getDb().select().from(sentEmails)).toHaveLength(2);
+    expect(await getDb().select().from(emails)).toHaveLength(1);
+    cfSend.mockClear();
+
+    // 3. Spoofed <reply+...> header from an outsider still fails forward-reply
+    // verification and falls through to the drop rule silently (no DB write, no
+    // relay, no setReject).
+    const spoofRef =
+      "<reply+012345678901234567890.00000000000000000000000000000000@example.com>";
+    const spoofRaw = buildRawEmail({
+      from: "attacker@example.net",
+      to: inbox,
+      subject: "Spoofed ref",
+      messageId: "<spoof-1@example.net>",
+      extraHeaders: [`References: ${spoofRef}`],
+    });
+    const spoof = fakeMessage(spoofRaw, "attacker@example.net", inbox, {
+      from: "attacker@example.net",
+      to: inbox,
+      references: spoofRef,
+    });
+    const waitSpoof: Promise<unknown>[] = [];
+    await handleEmail(spoof.message, relayEnv, fakeCtx(waitSpoof));
+    await Promise.all(waitSpoof);
+
+    expect(spoof.setReject).not.toHaveBeenCalled();
+    expect(cfSend).not.toHaveBeenCalled();
+    expect(await getDb().select().from(sentEmails)).toHaveLength(2);
+    expect(await getDb().select().from(emails)).toHaveLength(1);
   });
 });

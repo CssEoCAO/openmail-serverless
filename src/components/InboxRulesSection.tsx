@@ -241,7 +241,7 @@ export default function InboxRulesSection() {
 
         <p className="mt-2 text-[11px] font-light text-text-tertiary">
           {tx(
-            "Descartar: ignora em silêncio sem salvar nem devolver erro. Marcar como lido: salva pesquisável já lido, sem notificação, webhook, encaminhamento ou IA de spam. Regra exata vence prefixo.",
+            "Descartar: ignora em silêncio sem salvar nem devolver erro. Marcar como lido: salva pesquisável já lido, sem notificação, webhook nem encaminhamento. Regra exata vence prefixo.",
           )}
         </p>
 

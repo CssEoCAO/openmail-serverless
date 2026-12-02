@@ -966,8 +966,8 @@ export const EN: Record<string, string> = {
   Ação: "Action",
   "Marcar como lido": "Mark as read",
   "Observação (opcional)": "Note (optional)",
-  "Descartar: ignora em silêncio sem salvar nem devolver erro. Marcar como lido: salva pesquisável já lido, sem notificação, webhook, encaminhamento ou IA de spam. Regra exata vence prefixo.":
-    "Discard: silently ignores incoming mail without saving or bouncing. Mark as read: stores searchable mail already read, without notifications, webhooks, forwarding, or spam AI. Exact rules override prefixes.",
+  "Descartar: ignora em silêncio sem salvar nem devolver erro. Marcar como lido: salva pesquisável já lido, sem notificação, webhook nem encaminhamento. Regra exata vence prefixo.":
+    "Discard: silently ignores incoming mail without saving or bouncing. Mark as read: stores searchable mail already read, without notifications, webhooks, or forwarding. Exact rules override prefixes.",
   "Informe um e-mail completo para regra exata.":
     "Enter a full email address for an exact rule.",
   "O prefixo precisa ter pelo menos 2 caracteres.":

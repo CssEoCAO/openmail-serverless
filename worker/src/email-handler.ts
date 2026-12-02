@@ -52,7 +52,22 @@ export async function handleEmail(
   const inboxRule = isReplyAlias
     ? undefined
     : await matchInboxRule(db, recipientCanonical);
-  if (inboxRule?.action === "drop") {
+  // Short-circuit `drop` before parsing the body only when the message cannot
+  // be a forwarded-reply relayed via `References` / `In-Reply-To`. Real
+  // Cloudflare deliveries always populate `message.headers`; if a caller passes
+  // empty `Headers` (raw-only fixtures), let `handleForwardReply` decide on the
+  // parsed headers and fall back to the `drop` check in `ingestParsedEmail`
+  // reusing the already-fetched `inboxRule`.
+  let hasEnvelopeHeaders = false;
+  message.headers.forEach(() => {
+    hasEnvelopeHeaders = true;
+  });
+  const mayBeForwardReplyByHeader =
+    !hasEnvelopeHeaders ||
+    /<reply\+/i.test(
+      `${message.headers.get("references") ?? ""} ${message.headers.get("in-reply-to") ?? ""}`,
+    );
+  if (inboxRule?.action === "drop" && !mayBeForwardReplyByHeader) {
     console.log(
       `Ignored email to ${recipientCanonical} by inbox rule ${inboxRule.id} (${inboxRule.matchType}: ${inboxRule.pattern})`,
     );
@@ -159,8 +174,11 @@ export async function ingestParsedEmail(
 
   // Recipient-level inbound rules run before dedupe, spam/AI, D1 writes or R2.
   // `drop` discards silently without SMTP reject; `auto_read` stores the email
-  // searchable and already read while skipping AI, notifications, webhooks and
-  // forwarding.
+  // searchable and already read while skipping notifications, webhooks,
+  // forwarding and sequence cancellation (unknown senders still pass through
+  // `decidirSpam` so touching an `auto_read` inbox cannot seed `people` history
+  // to bypass AI on normal inboxes; known authenticated senders skip AI via
+  // `histórico` / `domínio nosso`).
   const inboxRule =
     opts.inboxRule !== undefined
       ? opts.inboxRule
@@ -231,11 +249,13 @@ export async function ingestParsedEmail(
   // Bloqueado, golpe ou prospecção vai para o Spam (30 dias, recuperável), antes
   // de criar pessoa, notificar, chamar webhook ou encaminhar. Até 08/10/2026 o
   // bloqueio descartava aqui sem rastro.
-  // Caixas em `auto_read` continuam respeitando a blocklist explícita e
-  // reincidentes, mas pulam a IA para não gastar cota em caixas silenciosas.
+  // Em `auto_read`, a IA continua rodando para remetentes desconhecidos (evita
+  // que um spammer crie histórico em caixa silenciosa e fure a IA nas caixas
+  // normais); remetentes recorrentes com DMARC aprovado já pulam a IA em
+  // `decidirSpam` por `histórico` / `domínio nosso`.
   const decisao = await decidirSpam(
     db,
-    historical || isAutoRead ? undefined : (env as unknown as { AI?: Ai }).AI,
+    historical ? undefined : (env as unknown as { AI?: Ai }).AI,
     {
       from: fromAddressCanonical,
       fromName: parsed.from.name || null,

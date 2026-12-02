@@ -80,8 +80,8 @@ forward to another inbox on the same instance, and any message already carrying 
 
 Admins can configure recipient-level rules on the **Inboxes** page (and via `/api/admin/inbox-rules`) to silence or discard noisy mailboxes by **exact** recipient address (e.g. `invoices@sub.example.com`) or leading **prefix** (e.g. `test-`, `dmarc@`, `no-reply@`). Rules apply to future inbound mail only.
 
-- **`drop`** — silently discards matching mail before parsing/storage, spam AI, D1/R2 writes, notifications, webhooks, and forwarding. Does not issue an SMTP reject, avoiding bounces and sender retry loops.
-- **`auto_read`** — stores matching mail and its attachments in D1/R2 so it remains searchable, but marks it already read (`is_read = 1`), does not increment unread counters, skips spam AI (explicit sender blocklist rules still quarantine blocked senders), and skips push/WebSocket notifications, webhooks, forwarding, and sequence cancellation.
+- **`drop`** — silently discards matching mail before parsing/storage (except forwarded-reply relays referencing a `reply+` alias), spam AI, D1/R2 writes, notifications, webhooks, and forwarding. Does not issue an SMTP reject, avoiding bounces and sender retry loops.
+- **`auto_read`** — stores matching mail and its attachments in D1/R2 so it remains searchable, but marks it already read (`is_read = 1`), does not increment unread counters, and skips push/WebSocket notifications, webhooks, forwarding, and sequence cancellation. Normal spam checks still run for unknown senders (preventing history poisoning), while known authenticated senders skip AI automatically via sender history.
 
 When multiple rules match the same recipient, an **exact** match beats any **prefix** match, and the longest matching prefix wins.
 
