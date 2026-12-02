@@ -32,9 +32,13 @@ import {
 } from "vitest";
 import { exports } from "cloudflare:workers";
 import {
+  createAdminInboxRule,
+  deleteAdminInboxRule,
   disconnectGmailAccount,
+  fetchAdminInboxRules,
   fetchGmailAccounts,
   startGmailConnect,
+  updateAdminInboxRule,
 } from "../../../src/lib/api";
 import { gmailAccounts } from "../db/gmail-accounts.schema";
 import { getDb, applyMigrations, cleanDb, createTestUser } from "./helpers";
@@ -189,5 +193,44 @@ describe("src/lib/api.ts Gmail client against the real worker", () => {
         `${method} ${path} fell through to the SPA catch-all`,
       ).toEqual({ request: `${method} ${path}`, routed: true });
     }
+  });
+});
+
+describe("src/lib/api.ts inbox rules client against the real worker", () => {
+  it("lists, creates, updates and deletes inbound rules through the real routes", async () => {
+    const { apiKey } = await createTestUser({ role: "admin" });
+    routeClientAtWorker(apiKey);
+
+    expect(await fetchAdminInboxRules()).toEqual([]);
+
+    const created = await createAdminInboxRule({
+      pattern: "test-",
+      matchType: "prefix",
+      action: "drop",
+      note: "Noise",
+    });
+    expect(created).toMatchObject({
+      pattern: "test-",
+      matchType: "prefix",
+      action: "drop",
+      note: "Noise",
+    });
+
+    const listed = await fetchAdminInboxRules();
+    expect(listed.map((r) => r.id)).toEqual([created.id]);
+
+    const updated = await updateAdminInboxRule(created.id, {
+      action: "auto_read",
+      note: null,
+    });
+    expect(updated).toMatchObject({
+      id: created.id,
+      action: "auto_read",
+      note: null,
+    });
+
+    const deleted = await deleteAdminInboxRule(created.id);
+    expect(deleted).toEqual({ deleted: true });
+    expect(await fetchAdminInboxRules()).toEqual([]);
   });
 });

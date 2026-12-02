@@ -19,6 +19,7 @@ import { outboxEmails } from "./outbox-emails.schema";
 import { drafts } from "./drafts.schema";
 import { gmailAccounts } from "./gmail-accounts.schema";
 import { spamEmails, trustedSenders } from "./spam.schema";
+import { inboxRules } from "./inbox-rules.schema";
 
 export const schema = {
   ...authSchema,
@@ -43,4 +44,5 @@ export const schema = {
   gmailAccounts,
   spamEmails,
   trustedSenders,
+  inboxRules,
 } as const;

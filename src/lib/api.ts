@@ -986,6 +986,60 @@ export async function updateInboxAssignments(
   );
 }
 
+// --- Admin Inbox Rules ---
+
+export type InboxRuleMatchType = "exact" | "prefix";
+export type InboxRuleAction = "drop" | "auto_read";
+
+export interface InboxRule {
+  id: string;
+  pattern: string;
+  matchType: InboxRuleMatchType;
+  action: InboxRuleAction;
+  note: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export async function fetchAdminInboxRules(): Promise<InboxRule[]> {
+  return apiFetch("/api/admin/inbox-rules");
+}
+
+export async function createAdminInboxRule(data: {
+  pattern: string;
+  matchType: InboxRuleMatchType;
+  action: InboxRuleAction;
+  note?: string | null;
+}): Promise<InboxRule> {
+  return apiFetch("/api/admin/inbox-rules", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+}
+
+export async function updateAdminInboxRule(
+  id: string,
+  patch: {
+    action?: InboxRuleAction;
+    note?: string | null;
+  },
+): Promise<InboxRule> {
+  return apiFetch(`/api/admin/inbox-rules/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function deleteAdminInboxRule(
+  id: string,
+): Promise<{ deleted: true }> {
+  return apiFetch(`/api/admin/inbox-rules/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
 export interface AdminUser {
   id: string;
   name: string;

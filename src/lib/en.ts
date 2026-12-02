@@ -953,4 +953,34 @@ export const EN: Record<string, string> = {
   "Entre com seu e-mail e senha.": "Sign in with your email and password.",
   "Cadastre uma passkey neste aparelho para entrar sem senha (digital, rosto ou chave de segurança).":
     "Register a passkey on this device to sign in without a password (fingerprint, face or security key).",
+  // Regras de recebimento por destinatário
+  "Regras de recebimento": "Inbound rules",
+  "Silencie ou descarte e-mails novos pelo destinatário, por endereço exato ou prefixo. Só vale para o que chegar depois.":
+    "Silence or discard new mail by recipient, matching an exact address or a prefix. Applies only to future mail.",
+  "Nova regra": "New rule",
+  "Tipo de correspondência": "Match type",
+  Prefixo: "Prefix",
+  Exato: "Exact",
+  "Padrão do destinatário": "Recipient pattern",
+  "teste- ou dmarc@": "test- or dmarc@",
+  Ação: "Action",
+  "Marcar como lido": "Mark as read",
+  "Observação (opcional)": "Note (optional)",
+  "Descartar: ignora em silêncio sem salvar nem devolver erro. Marcar como lido: salva pesquisável já lido, sem notificação, webhook, encaminhamento ou IA de spam. Regra exata vence prefixo.":
+    "Discard: silently ignores incoming mail without saving or bouncing. Mark as read: stores searchable mail already read, without notifications, webhooks, forwarding, or spam AI. Exact rules override prefixes.",
+  "Informe um e-mail completo para regra exata.":
+    "Enter a full email address for an exact rule.",
+  "O prefixo precisa ter pelo menos 2 caracteres.":
+    "Prefix must be at least 2 characters long.",
+  "O prefixo não pode começar com @ nem ter espaços.":
+    "Prefix cannot start with @ or contain spaces.",
+  "Não deu para carregar as regras de recebimento.":
+    "Couldn't load inbound rules.",
+  "Não deu para criar a regra.": "Couldn't create the rule.",
+  "Não deu para atualizar a regra.": "Couldn't update the rule.",
+  "Não deu para excluir a regra.": "Couldn't remove the rule.",
+  "Nenhuma regra de recebimento ainda.": "No inbound rules yet.",
+  "Ação para {0}": "Action for {0}",
+  "Excluir regra {0}": "Remove rule {0}",
+  Confirmar: "Confirm",
 };

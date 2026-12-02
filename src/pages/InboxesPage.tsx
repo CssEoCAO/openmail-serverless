@@ -3,6 +3,7 @@ import { useSession } from "@/lib/auth-client";
 import { Navigate } from "react-router-dom";
 import AdminInboxTable from "@/components/AdminInboxTable";
 import ConnectedMailboxes from "@/components/ConnectedMailboxes";
+import InboxRulesSection from "@/components/InboxRulesSection";
 import PageHeader, { PageContainer } from "@/components/PageHeader";
 
 import { tx } from "@/lib/i18n";
@@ -29,6 +30,7 @@ export default function InboxesPage() {
         onMailboxesChanged={() => setGmailVersion((v) => v + 1)}
       />
       <AdminInboxTable gmailVersion={gmailVersion} />
+      <InboxRulesSection />
     </PageContainer>
   );
 }

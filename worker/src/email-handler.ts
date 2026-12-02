@@ -26,6 +26,8 @@ import { buildWebhookPayload, deliverWebhook } from "./lib/webhook-delivery";
 import { forwardInbound } from "./lib/inbound-forward";
 import { fitsD1EmailTextBudget } from "./lib/email-limits";
 import { handleForwardReply } from "./lib/forward-reply";
+import type { InboxRule } from "./db/inbox-rules.schema";
+import { matchInboxRule } from "./lib/inbox-rules";
 
 const MAX_ATTACHMENTS = 50;
 const MAX_TOTAL_ATTACHMENT_BYTES = 25 * 1024 * 1024; // 25 MB
@@ -45,9 +47,21 @@ export async function handleEmail(
   }
 
   const db = drizzle(env.DB, { schema });
+  const recipientCanonical = message.to.trim().toLowerCase();
+  const isReplyAlias = /^reply\+/i.test(recipientCanonical);
+  const inboxRule = isReplyAlias
+    ? undefined
+    : await matchInboxRule(db, recipientCanonical);
+  if (inboxRule?.action === "drop") {
+    console.log(
+      `Ignored email to ${recipientCanonical} by inbox rule ${inboxRule.id} (${inboxRule.matchType}: ${inboxRule.pattern})`,
+    );
+    return;
+  }
+
   const parsed = await parseEmail(message);
   if (await handleForwardReply(db, env, ctx, message, parsed)) return;
-  const outcome = await ingestParsedEmail(db, parsed, env, ctx);
+  const outcome = await ingestParsedEmail(db, parsed, env, ctx, { inboxRule });
   if (outcome.status === "rejected") message.setReject(outcome.reason);
 }
 
@@ -72,6 +86,12 @@ export type IngestOutcome =
    */
   | { status: "spam"; spamId: string }
   /**
+   * Silently discarded by an inbound `drop` rule for this recipient.
+   * Nothing was written to D1 or R2, no AI/notification/webhook/forward ran,
+   * and the Email Worker does not issue an SMTP reject.
+   */
+  | { status: "ignored" }
+  /**
    * This inbox already holds this Message-ID — a retry, a replayed Gmail
    * history page, or two overlapping cron ticks. Nothing was written;
    * `emailId` is the row that was already there.
@@ -94,6 +114,12 @@ export type IngestOptions = {
    * because of a reply someone sent weeks before they were enrolled.
    */
   historical?: { receivedAt: number };
+  /**
+   * Optional pre-resolved recipient rule from `handleEmail` so the Cloudflare
+   * Email Worker does not query `inbox_rules` twice for the same message.
+   * `undefined` means "look it up"; `null` means "checked, no rule matched".
+   */
+  inboxRule?: InboxRule | null;
 };
 
 /**
@@ -131,6 +157,22 @@ export async function ingestParsedEmail(
   // unrelated envelope/signing domain while the visible From is forged.
   const senderAuthenticated = parsed.auth.dmarc === "pass";
 
+  // Recipient-level inbound rules run before dedupe, spam/AI, D1 writes or R2.
+  // `drop` discards silently without SMTP reject; `auto_read` stores the email
+  // searchable and already read while skipping AI, notifications, webhooks and
+  // forwarding.
+  const inboxRule =
+    opts.inboxRule !== undefined
+      ? opts.inboxRule
+      : await matchInboxRule(db, recipientCanonical);
+  if (inboxRule?.action === "drop") {
+    console.log(
+      `Ignored email to ${recipientCanonical} by inbox rule ${inboxRule.id} (${inboxRule.matchType}: ${inboxRule.pattern})`,
+    );
+    return { status: "ignored" };
+  }
+  const isAutoRead = inboxRule?.action === "auto_read";
+
   // Deduplicate by Message-ID within this inbox. The same RFC message can be
   // routed to two owned inboxes and both deliveries must remain visible.
   // Cancellation is replayed before returning: the original ingest may have
@@ -154,6 +196,7 @@ export async function ingestParsedEmail(
       .limit(1);
     if (existing.length > 0) {
       if (
+        !isAutoRead &&
         senderAuthenticated &&
         existing[0].recipient.trim().toLowerCase() === recipientCanonical &&
         existing[0].personEmail.trim().toLowerCase() === fromAddressCanonical
@@ -188,9 +231,11 @@ export async function ingestParsedEmail(
   // Bloqueado, golpe ou prospecção vai para o Spam (30 dias, recuperável), antes
   // de criar pessoa, notificar, chamar webhook ou encaminhar. Até 08/10/2026 o
   // bloqueio descartava aqui sem rastro.
+  // Caixas em `auto_read` continuam respeitando a blocklist explícita e
+  // reincidentes, mas pulam a IA para não gastar cota em caixas silenciosas.
   const decisao = await decidirSpam(
     db,
-    historical ? undefined : (env as unknown as { AI?: Ai }).AI,
+    historical || isAutoRead ? undefined : (env as unknown as { AI?: Ai }).AI,
     {
       from: fromAddressCanonical,
       fromName: parsed.from.name || null,
@@ -461,7 +506,7 @@ export async function ingestParsedEmail(
     dkim: parsed.auth.dkim,
     dmarc: parsed.auth.dmarc,
     spamScore: parsed.spamScore,
-    isRead: historical ? 1 : 0,
+    isRead: historical || isAutoRead ? 1 : 0,
     cc: ccJson,
     conversationId,
     receivedAt,
@@ -481,9 +526,10 @@ export async function ingestParsedEmail(
       lastEmailAt: historical
         ? sql`MAX(${people.lastEmailAt}, ${receivedAt})`
         : now,
-      unreadCount: historical
-        ? people.unreadCount
-        : sql`${people.unreadCount} + 1`,
+      unreadCount:
+        historical || isAutoRead
+          ? people.unreadCount
+          : sql`${people.unreadCount} + 1`,
       totalCount: sql`${people.totalCount} + 1`,
       updatedAt: now,
     })
@@ -524,6 +570,7 @@ export async function ingestParsedEmail(
       await Promise.allSettled(uploadedKeys.map((key) => env.R2.delete(key)));
       if (winner.length > 0) {
         if (
+          !isAutoRead &&
           senderAuthenticated &&
           winner[0].recipient.trim().toLowerCase() === recipientCanonical &&
           winner[0].personEmail.trim().toLowerCase() === fromAddressCanonical
@@ -545,6 +592,13 @@ export async function ingestParsedEmail(
   if (historical) {
     console.log(
       `Imported email from ${fromAddressCanonical} to ${recipientCanonical} (historical; no notifications)`,
+    );
+    return { status: "stored", emailId };
+  }
+
+  if (isAutoRead) {
+    console.log(
+      `Auto-read email from ${fromAddressCanonical} to ${recipientCanonical} (${parsed.attachments.length} attachments; silent)`,
     );
     return { status: "stored", emailId };
   }

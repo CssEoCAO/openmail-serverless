@@ -25,6 +25,7 @@ import { setupRouter } from "./routers/setup-router";
 import { emailTemplatesRouter } from "./routers/email-templates-router";
 import { adminRouter } from "./routers/admin-router";
 import { adminInboxesRouter } from "./routers/admin-inboxes-router";
+import { adminInboxRulesRouter } from "./routers/admin-inbox-rules-router";
 import { adminGmailRouter } from "./routers/admin-gmail-router";
 import { oauthAppsRouter } from "./routers/oauth-apps-router";
 import { invitesRouter } from "./routers/invites-router";
@@ -381,6 +382,7 @@ app.route("/api/spam", spamRouter);
 app.use("/api/admin/*", requireAdmin);
 app.route("/api/admin", adminRouter);
 app.route("/api/admin/inboxes", adminInboxesRouter);
+app.route("/api/admin/inbox-rules", adminInboxRulesRouter);
 app.route("/api/admin/gmail", adminGmailRouter);
 
 // Registered OAuth clients. Admin-only: registration is open to any caller so

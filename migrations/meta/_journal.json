@@ -316,6 +316,13 @@
       "when": 1795797550187,
       "tag": "0044_nullable_invitation_expiry",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "6",
+      "when": 1796224042442,
+      "tag": "0045_inbox_rules",
+      "breakpoints": true
     }
   ]
 }
