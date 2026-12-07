@@ -86,9 +86,13 @@ webhooksRouter.openapi(putRoute, async (c) => {
     return c.json({ url: "", hasSecret: false, hasBearerToken: false }, 200);
   }
 
+  let parsedNewUrl: URL;
   try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    parsedNewUrl = new URL(url);
+    if (
+      parsedNewUrl.protocol !== "http:" &&
+      parsedNewUrl.protocol !== "https:"
+    ) {
       return c.json({ error: "Webhook URL must use http or https" }, 400);
     }
   } catch {
@@ -100,6 +104,17 @@ webhooksRouter.openapi(putRoute, async (c) => {
       ? await getWebhookConfig(db)
       : null;
 
+  let existingOrigin: string | null = null;
+  if (existing?.url) {
+    try {
+      existingOrigin = new URL(existing.url).origin;
+    } catch {
+      existingOrigin = null;
+    }
+  }
+  const sameOrigin =
+    existingOrigin !== null && existingOrigin === parsedNewUrl.origin;
+
   // secret omitted → keep existing; null/'' → clear; else → set
   let secret: string | null;
   if (body.secret === undefined) {
@@ -110,10 +125,12 @@ webhooksRouter.openapi(putRoute, async (c) => {
     secret = body.secret;
   }
 
-  // bearerToken omitted → keep existing; null/'' → clear; else → set
+  // bearerToken omitted → keep existing ONLY on the same origin (scheme+host+port);
+  // changing destination origin without explicitly supplying a token clears it so
+  // credentials are never forwarded to a different host or downgraded to plain HTTP.
   let bearerToken: string | null;
   if (body.bearerToken === undefined) {
-    bearerToken = existing?.bearerToken ?? null;
+    bearerToken = sameOrigin ? (existing?.bearerToken ?? null) : null;
   } else if (body.bearerToken === null || body.bearerToken === "") {
     bearerToken = null;
   } else {

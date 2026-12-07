@@ -259,10 +259,29 @@ describe("src/lib/api.ts webhook client against the real worker", () => {
       hasBearerToken: true,
     });
 
-    const updatedUrlOnly = await saveWebhookConfig({
+    const updatedSameOrigin = await saveWebhookConfig({
+      url: "https://hooks.example.com/trigger/v2",
+    });
+    expect(updatedSameOrigin).toEqual({
+      url: "https://hooks.example.com/trigger/v2",
+      hasSecret: true,
+      hasBearerToken: true,
+    });
+
+    const changedOrigin = await saveWebhookConfig({
       url: "https://hooks2.example.com/trigger/",
     });
-    expect(updatedUrlOnly).toEqual({
+    expect(changedOrigin).toEqual({
+      url: "https://hooks2.example.com/trigger/",
+      hasSecret: true,
+      hasBearerToken: false,
+    });
+
+    const resetBearer = await saveWebhookConfig({
+      url: "https://hooks2.example.com/trigger/",
+      bearerToken: "tok_2",
+    });
+    expect(resetBearer).toEqual({
       url: "https://hooks2.example.com/trigger/",
       hasSecret: true,
       hasBearerToken: true,

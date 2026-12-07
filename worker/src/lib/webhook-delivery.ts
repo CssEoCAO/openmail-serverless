@@ -93,6 +93,7 @@ export function isCfAccessHostAllowed(
     return false;
   }
   if (parsed.protocol !== "https:") return false;
+  if (parsed.port !== "" && parsed.port !== "443") return false;
   const hostname = parsed.hostname.toLowerCase().replace(/\.$/, "");
   if (!hostname) return false;
 

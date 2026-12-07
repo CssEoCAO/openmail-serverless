@@ -61,25 +61,28 @@ describe("WebhookSection", () => {
       }),
     ).toBeTruthy();
 
-    // Updating only URL omits secret and bearerToken so existing credentials stay intact
+    // Updating path on same origin omits secret and bearerToken so existing credentials stay intact
     mSave.mockResolvedValueOnce({
-      url: "https://hooks2.example.com/trigger/",
+      url: "https://hooks.example.com/trigger/v2",
       hasSecret: true,
       hasBearerToken: true,
     });
     fireEvent.change(urlInput, {
-      target: { value: "https://hooks2.example.com/trigger/" },
+      target: { value: "https://hooks.example.com/trigger/v2" },
     });
     fireEvent.click(screen.getByRole("button", { name: /^Salvar$|^Save$/i }));
     await waitFor(() =>
       expect(mSave).toHaveBeenLastCalledWith({
-        url: "https://hooks2.example.com/trigger/",
+        url: "https://hooks.example.com/trigger/v2",
       }),
     );
 
-    // Explicit clear sends bearerToken: null without touching secret
+    // Typing an unsaved draft URL and clicking clear MUST send savedUrl, never the unsaved draft
+    fireEvent.change(urlInput, {
+      target: { value: "https://unsaved-draft.example.net/hook" },
+    });
     mSave.mockResolvedValueOnce({
-      url: "https://hooks2.example.com/trigger/",
+      url: "https://hooks.example.com/trigger/v2",
       hasSecret: true,
       hasBearerToken: false,
     });
@@ -90,7 +93,7 @@ describe("WebhookSection", () => {
     );
     await waitFor(() =>
       expect(mSave).toHaveBeenLastCalledWith({
-        url: "https://hooks2.example.com/trigger/",
+        url: "https://hooks.example.com/trigger/v2",
         bearerToken: null,
       }),
     );
@@ -100,6 +103,58 @@ describe("WebhookSection", () => {
           name: /Apagar token Bearer|Delete Bearer token/i,
         }),
       ).toBeNull(),
+    );
+    // Unsaved draft stays untouched in the input while clearing credentials
+    expect(urlInput.value).toBe("https://unsaved-draft.example.net/hook");
+
+    // Same for Delete secret: sends savedUrl, not the unsaved draft
+    mSave.mockResolvedValueOnce({
+      url: "https://hooks.example.com/trigger/v2",
+      hasSecret: false,
+      hasBearerToken: false,
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Apagar segredo|Delete secret/i }),
+    );
+    await waitFor(() =>
+      expect(mSave).toHaveBeenLastCalledWith({
+        url: "https://hooks.example.com/trigger/v2",
+        secret: null,
+      }),
+    );
+  });
+
+  it("notifies the admin when changing origin clears the previous Bearer token", async () => {
+    mFetch.mockResolvedValueOnce({
+      url: "https://hooks.example.com/trigger/",
+      hasSecret: false,
+      hasBearerToken: true,
+    });
+    mSave.mockResolvedValueOnce({
+      url: "https://other.example.net/hook",
+      hasSecret: false,
+      hasBearerToken: false,
+    });
+
+    render(<WebhookSection />);
+    const urlInput = (await screen.findByLabelText(
+      /URL de destino|Destination URL/i,
+    )) as HTMLInputElement;
+    await waitFor(() =>
+      expect(urlInput.value).toBe("https://hooks.example.com/trigger/"),
+    );
+
+    fireEvent.change(urlInput, {
+      target: { value: "https://other.example.net/hook" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Salvar$|^Save$/i }));
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(
+          /previous Bearer token was removed|token Bearer anterior foi removido/i,
+        ),
+      ).toBeTruthy(),
     );
   });
 

@@ -52,37 +52,41 @@ describe("webhooks router", () => {
     expect(JSON.stringify(body)).not.toContain("tok_live_abc123");
   });
 
-  it("PUT with omitted secret or bearerToken preserves existing credentials and allows clearing each explicitly", async () => {
+  it("PUT preserves bearerToken on same-origin updates, clears it on origin change, and allows explicit clearing", async () => {
     const { apiKey } = await createTestUser({ role: "admin" });
     await authFetch("/api/webhook", {
       apiKey,
       method: "PUT",
       body: JSON.stringify({
-        url: "https://hook.d.com",
+        url: "https://hook.d.com/v1",
         secret: "shh",
         bearerToken: "tok_123",
       }),
     });
-    // Save only URL -> preserves both
-    const put2 = await authFetch("/api/webhook", {
+
+    // Updating path/query on the SAME origin preserves both secret and bearerToken
+    const sameOriginPut = await authFetch("/api/webhook", {
       apiKey,
       method: "PUT",
-      body: JSON.stringify({ url: "https://hook2.d.com" }),
+      body: JSON.stringify({ url: "https://hook.d.com/v2?env=prod" }),
     });
-    expect(await put2.json()).toEqual({
-      url: "https://hook2.d.com",
+    expect(await sameOriginPut.json()).toEqual({
+      url: "https://hook.d.com/v2?env=prod",
       hasSecret: true,
       hasBearerToken: true,
     });
 
-    // Clear only bearerToken -> preserves secret
+    // Clear only bearerToken on same origin -> preserves secret
     const clearBearer = await authFetch("/api/webhook", {
       apiKey,
       method: "PUT",
-      body: JSON.stringify({ url: "https://hook2.d.com", bearerToken: null }),
+      body: JSON.stringify({
+        url: "https://hook.d.com/v2?env=prod",
+        bearerToken: null,
+      }),
     });
     expect(await clearBearer.json()).toEqual({
-      url: "https://hook2.d.com",
+      url: "https://hook.d.com/v2?env=prod",
       hasSecret: true,
       hasBearerToken: false,
     });
@@ -92,17 +96,62 @@ describe("webhooks router", () => {
       apiKey,
       method: "PUT",
       body: JSON.stringify({
-        url: "https://hook2.d.com",
+        url: "https://hook.d.com/v2?env=prod",
         bearerToken: "tok_456",
       }),
     });
     const clearSecret = await authFetch("/api/webhook", {
       apiKey,
       method: "PUT",
-      body: JSON.stringify({ url: "https://hook2.d.com", secret: "" }),
+      body: JSON.stringify({
+        url: "https://hook.d.com/v2?env=prod",
+        secret: "",
+      }),
     });
     expect(await clearSecret.json()).toEqual({
-      url: "https://hook2.d.com",
+      url: "https://hook.d.com/v2?env=prod",
+      hasSecret: false,
+      hasBearerToken: true,
+    });
+
+    // Changing origin (host, port, or scheme downgrade to HTTP) without re-sending
+    // bearerToken MUST clear it so the old token is never sent to the new destination.
+    for (const newOriginUrl of [
+      "https://other-host.d.com/hook",
+      "https://other-host.d.com:8443/hook",
+      "http://other-host.d.com/hook",
+    ]) {
+      await authFetch("/api/webhook", {
+        apiKey,
+        method: "PUT",
+        body: JSON.stringify({
+          url: "https://hook.d.com/v1",
+          bearerToken: "tok_origin_bound",
+        }),
+      });
+      const changedOrigin = await authFetch("/api/webhook", {
+        apiKey,
+        method: "PUT",
+        body: JSON.stringify({ url: newOriginUrl }),
+      });
+      expect(await changedOrigin.json(), newOriginUrl).toEqual({
+        url: newOriginUrl,
+        hasSecret: false,
+        hasBearerToken: false,
+      });
+    }
+
+    // Explicitly supplying a new bearerToken when changing origin sets the new token
+    const explicitNewOrigin = await authFetch("/api/webhook", {
+      apiKey,
+      method: "PUT",
+      body: JSON.stringify({
+        url: "https://brand-new.d.com/hook",
+        bearerToken: "tok_new_host",
+      }),
+    });
+    expect(await explicitNewOrigin.json()).toEqual({
+      url: "https://brand-new.d.com/hook",
       hasSecret: false,
       hasBearerToken: true,
     });
@@ -285,7 +334,8 @@ describe("webhooks router", () => {
         /^sha256=[0-9a-f]{64}$/,
       );
 
-      // Switching URL to a host outside the allowlist must NOT leak CF-Access headers
+      // Switching URL to a host outside the allowlist without re-sending bearerToken
+      // must NOT leak either CF-Access headers OR the previous Bearer token
       await authFetch("/api/webhook", {
         apiKey,
         method: "PUT",
@@ -297,9 +347,7 @@ describe("webhooks router", () => {
       });
       expect(res2.status).toBe(200);
       expect(captured).toHaveLength(2);
-      expect(captured[1].headers.get("Authorization")).toBe(
-        "Bearer tok_test_202",
-      );
+      expect(captured[1].headers.has("Authorization")).toBe(false);
       expect(captured[1].headers.has("CF-Access-Client-Id")).toBe(false);
       expect(captured[1].headers.has("CF-Access-Client-Secret")).toBe(false);
     } finally {

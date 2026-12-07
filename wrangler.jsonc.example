@@ -128,7 +128,8 @@
     // requirement on loopback hosts when set to "true".
 
     /* outbound webhook Cloudflare Access service token (optional) */
-    // Comma-separated HTTPS host allowlist (exact host or `*.example.com`)
+    // Comma-separated HTTPS (port 443) host allowlist (prefer exact hosts;
+    // avoid wildcards on public/shared suffixes like *.workers.dev or *.com.br)
     // permitted to receive `CF-Access-Client-Id` and `CF-Access-Client-Secret`
     // (set via `wrangler secret put WEBHOOK_CF_ACCESS_CLIENT_ID` and
     // `WEBHOOK_CF_ACCESS_CLIENT_SECRET`). Fail-closed when unset.

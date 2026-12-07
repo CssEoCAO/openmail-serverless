@@ -191,13 +191,13 @@ describe("sendWebhook", () => {
     expect(h1.get("Authorization")).toBe("Bearer tok_abc");
     expect(h1.get("X-SaaSMail-Signature")).toMatch(/^sha256=/);
 
-    // Allowed wildcard subdomain
+    // Allowed wildcard subdomain on standard HTTPS (implicit and explicit :443)
     const okSub = vi
       .fn<typeof fetch>()
       .mockResolvedValue(new Response(null, { status: 202 }));
     await sendWebhook(
       {
-        url: "https://app.internal.example.org:8443/hook",
+        url: "https://app.internal.example.org/hook",
         secret: null,
         bearerToken: "tok_abc",
       },
@@ -209,12 +209,31 @@ describe("sendWebhook", () => {
     expect(h2.get("CF-Access-Client-Id")).toBe("cid-123.access");
     expect(h2.get("CF-Access-Client-Secret")).toBe("csec-456");
 
-    // Disallowed third-party host, suffix-spoofing host, and plain HTTP -> NEVER leak CF-Access headers
+    const okExplicit443 = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(null, { status: 202 }));
+    await sendWebhook(
+      {
+        url: "https://hooks.example.com:443/trigger/",
+        secret: null,
+        bearerToken: "tok_abc",
+      },
+      payload,
+      okExplicit443,
+      cfAccess,
+    );
+    const h443 = new Headers(okExplicit443.mock.calls[0][1]?.headers);
+    expect(h443.get("CF-Access-Client-Id")).toBe("cid-123.access");
+    expect(h443.get("CF-Access-Client-Secret")).toBe("csec-456");
+
+    // Disallowed third-party host, suffix-spoofing host, non-standard port, and plain HTTP -> NEVER leak CF-Access headers
     for (const blockedUrl of [
       "https://third-party.attacker.test/hook",
       "https://hooks.example.com.attacker.test/hook",
       "https://evil-internal.example.org/hook",
       "https://internal.example.org/hook",
+      "https://hooks.example.com:8443/trigger/",
+      "https://app.internal.example.org:8443/hook",
       "http://hooks.example.com/trigger/",
     ]) {
       const mockFetch = vi

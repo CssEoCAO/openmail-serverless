@@ -988,4 +988,8 @@ export const EN: Record<string, string> = {
   "Ação para {0}": "Action for {0}",
   "Excluir regra {0}": "Remove rule {0}",
   Confirmar: "Confirm",
+  "Webhook salvo.": "Webhook saved.",
+  "Webhook desligado.": "Webhook disabled.",
+  "Webhook salvo. O token Bearer anterior foi removido porque a origem da URL mudou.":
+    "Webhook saved. The previous Bearer token was removed because the URL origin changed.",
 };

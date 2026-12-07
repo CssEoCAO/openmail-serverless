@@ -259,6 +259,7 @@ const VERIFY_PROMPT = tx(
 
 export function WebhookSection() {
   const [url, setUrl] = useState("");
+  const [savedUrl, setSavedUrl] = useState("");
   const [hasSecret, setHasSecret] = useState(false);
   const [secret, setSecret] = useState(""); // blank = unchanged on save
   const [hasBearerToken, setHasBearerToken] = useState(false);
@@ -279,6 +280,7 @@ export function WebhookSection() {
     fetchWebhookConfig()
       .then((cfg) => {
         setUrl(cfg.url);
+        setSavedUrl(cfg.url);
         setHasSecret(cfg.hasSecret);
         setHasBearerToken(cfg.hasBearerToken);
       })
@@ -290,22 +292,40 @@ export function WebhookSection() {
     setError(null);
     setSuccess(null);
     setTestResult(null);
+    const hadBearerBefore = hasBearerToken;
+    const trimmedBearer = bearerToken.trim();
     try {
       // Omit `secret` / `bearerToken` when left blank so we don't clobber
       // existing credentials; send them only when the admin typed something.
+      // (If the origin changes without a new bearerToken, the server clears
+      // the previous Bearer token so it is never sent to a new host.)
       const body: { url: string; secret?: string; bearerToken?: string } = {
         url: url.trim(),
       };
       if (secret.length > 0) body.secret = secret;
-      const trimmedBearer = bearerToken.trim();
       if (trimmedBearer.length > 0) body.bearerToken = trimmedBearer;
       const cfg = await saveWebhookConfig(body);
       setUrl(cfg.url);
+      setSavedUrl(cfg.url);
       setHasSecret(cfg.hasSecret);
       setHasBearerToken(cfg.hasBearerToken);
       setSecret("");
       setBearerToken("");
-      setSuccess(cfg.url ? "Webhook salvo." : "Webhook desligado.");
+      if (!cfg.url) {
+        setSuccess(tx("Webhook desligado."));
+      } else if (
+        hadBearerBefore &&
+        trimmedBearer.length === 0 &&
+        !cfg.hasBearerToken
+      ) {
+        setSuccess(
+          tx(
+            "Webhook salvo. O token Bearer anterior foi removido porque a origem da URL mudou.",
+          ),
+        );
+      } else {
+        setSuccess(tx("Webhook salvo."));
+      }
     } catch {
       setError(tx("Não deu para salvar o webhook."));
     } finally {
@@ -314,11 +334,15 @@ export function WebhookSection() {
   }
 
   async function onClearSecret() {
+    if (!savedUrl) return;
     setBusy(true);
     setError(null);
     setSuccess(null);
     try {
-      const cfg = await saveWebhookConfig({ url: url.trim(), secret: null });
+      // Send `savedUrl` (never the unsaved draft in `url`) so clearing a
+      // credential never applies an uncommitted destination URL.
+      const cfg = await saveWebhookConfig({ url: savedUrl, secret: null });
+      setSavedUrl(cfg.url);
       setHasSecret(cfg.hasSecret);
       setHasBearerToken(cfg.hasBearerToken);
       setSecret("");
@@ -331,14 +355,18 @@ export function WebhookSection() {
   }
 
   async function onClearBearerToken() {
+    if (!savedUrl) return;
     setBusy(true);
     setError(null);
     setSuccess(null);
     try {
+      // Send `savedUrl` (never the unsaved draft in `url`) so clearing a
+      // credential never applies an uncommitted destination URL.
       const cfg = await saveWebhookConfig({
-        url: url.trim(),
+        url: savedUrl,
         bearerToken: null,
       });
+      setSavedUrl(cfg.url);
       setHasSecret(cfg.hasSecret);
       setHasBearerToken(cfg.hasBearerToken);
       setBearerToken("");
