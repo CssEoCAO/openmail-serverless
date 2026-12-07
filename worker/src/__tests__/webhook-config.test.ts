@@ -13,24 +13,33 @@ describe("webhook-config", () => {
     expect(await getWebhookConfig(getDb())).toBeNull();
   });
 
-  it("round-trips url + secret", async () => {
+  it("round-trips url + secret + bearerToken", async () => {
     await setWebhookConfig(
       getDb(),
-      { url: "https://hook.example.com", secret: "whsec_abc" },
+      {
+        url: "https://hook.example.com",
+        secret: "whsec_abc",
+        bearerToken: "tok_xyz_123",
+      },
       "user-1",
     );
     expect(await getWebhookConfig(getDb())).toEqual({
       url: "https://hook.example.com",
       secret: "whsec_abc",
+      bearerToken: "tok_xyz_123",
     });
   });
 
   it("treats empty/whitespace url as disabled (null)", async () => {
-    await setWebhookConfig(getDb(), { url: "   ", secret: "x" }, "user-1");
+    await setWebhookConfig(
+      getDb(),
+      { url: "   ", secret: "x", bearerToken: "y" },
+      "user-1",
+    );
     expect(await getWebhookConfig(getDb())).toBeNull();
   });
 
-  it("stores a null secret when none provided", async () => {
+  it("stores null secret and bearerToken when none provided", async () => {
     await setWebhookConfig(
       getDb(),
       { url: "https://hook.example.com", secret: null },
@@ -39,6 +48,38 @@ describe("webhook-config", () => {
     expect(await getWebhookConfig(getDb())).toEqual({
       url: "https://hook.example.com",
       secret: null,
+      bearerToken: null,
+    });
+  });
+
+  it("reads legacy stored JSON without bearerToken as bearerToken: null", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    await getDb()
+      .insert(appSettings)
+      .values({
+        key: "webhook",
+        value: JSON.stringify({
+          url: "https://legacy.example.com",
+          secret: "legacy_sec",
+        }),
+        updatedAt: now,
+        updatedBy: null,
+      })
+      .onConflictDoUpdate({
+        target: appSettings.key,
+        set: {
+          value: JSON.stringify({
+            url: "https://legacy.example.com",
+            secret: "legacy_sec",
+          }),
+          updatedAt: now,
+          updatedBy: null,
+        },
+      });
+    expect(await getWebhookConfig(getDb())).toEqual({
+      url: "https://legacy.example.com",
+      secret: "legacy_sec",
+      bearerToken: null,
     });
   });
 

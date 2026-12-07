@@ -4,9 +4,13 @@
 
 POST to an external URL whenever a **new inbound message** is received — useful for help-desk automation (post to a team chat, trigger triage, draft a reply via n8n / Make / etc.).
 
-- **Config:** Admins set a destination URL (and optional signing secret) on the **API keys** page. Global, single best-effort attempt, **disabled by default** (no URL = nothing fires). Any URL scheme is accepted, including `http://` for local automation.
-- **Event:** one `message.received` per received message (deduped by `Message-ID`).
-- **Security:** when a secret is set, each request includes `X-SaaSMail-Signature: sha256=<hmac>`, an HMAC-SHA256 of the raw request body. Verify it before trusting the payload.
+- **Config:** Admins set a destination URL, optional signing secret, and optional Bearer token on the **API keys** page (`PUT /api/webhook`). Global, single best-effort attempt, **disabled by default** (no URL = nothing fires). Any HTTP(S) URL is accepted, including `http://` for local automation. `GET /api/webhook` only reports booleans (`hasSecret`, `hasBearerToken`) and never echoes credentials.
+- **Event:** one `message.received` per received message (deduped by `Message-ID`; spam, `drop` and `auto_read` rules do not fire webhooks).
+- **Security:**
+  - When a signing `secret` is set, each request includes `X-SaaSMail-Signature: sha256=<hmac>`, an HMAC-SHA256 of the raw request body. Verify it before trusting the payload.
+  - When a `bearerToken` is set, each request includes `Authorization: Bearer <token>`.
+  - **Cloudflare Access destinations (optional):** to call a webhook behind Cloudflare Access, set the Worker secrets `WEBHOOK_CF_ACCESS_CLIENT_ID` and `WEBHOOK_CF_ACCESS_CLIENT_SECRET` plus the `WEBHOOK_CF_ACCESS_ALLOWED_HOSTS` var (comma-separated HTTPS hostnames or `*.example.com` wildcards). Fail-closed: `CF-Access-Client-Id` and `CF-Access-Client-Secret` are only attached to HTTPS URLs whose host matches `WEBHOOK_CF_ACCESS_ALLOWED_HOSTS`, and redirects are never followed (`redirect: "manual"`).
+  - `POST /api/webhook/test` uses the same headers (signature, Bearer token, and allowed Cloudflare Access headers) to verify end-to-end delivery.
 
 ## Payload
 

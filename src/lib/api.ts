@@ -741,6 +741,7 @@ export async function revokeApiKey(): Promise<{ success: boolean }> {
 export interface WebhookConfigInfo {
   url: string;
   hasSecret: boolean;
+  hasBearerToken: boolean;
 }
 
 export async function fetchWebhookConfig(): Promise<WebhookConfigInfo> {
@@ -750,6 +751,7 @@ export async function fetchWebhookConfig(): Promise<WebhookConfigInfo> {
 export async function saveWebhookConfig(body: {
   url: string;
   secret?: string | null;
+  bearerToken?: string | null;
 }): Promise<WebhookConfigInfo> {
   return apiFetch("/api/webhook", {
     method: "PUT",

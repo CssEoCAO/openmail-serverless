@@ -22,7 +22,11 @@ import {
   computeFanoutTargets,
 } from "./lib/notification-fanout";
 import { sanitizeFilename } from "./lib/sanitize-filename";
-import { buildWebhookPayload, deliverWebhook } from "./lib/webhook-delivery";
+import {
+  buildWebhookPayload,
+  deliverWebhook,
+  extractWebhookCfAccess,
+} from "./lib/webhook-delivery";
 import { forwardInbound } from "./lib/inbound-forward";
 import { fitsD1EmailTextBudget } from "./lib/email-limits";
 import { handleForwardReply } from "./lib/forward-reply";
@@ -728,6 +732,7 @@ export async function ingestParsedEmail(
       auth: parsed.auth,
       baseUrl: env.BASE_URL,
     }),
+    extractWebhookCfAccess(env),
   );
 
   // Per-inbox forwarding ("redirect rule"). Re-sends this message to the

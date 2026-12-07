@@ -1,7 +1,11 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import { json200Response } from "../lib/helpers";
 import { getWebhookConfig, setWebhookConfig } from "../lib/webhook-config";
-import { buildWebhookPayload, sendWebhook } from "../lib/webhook-delivery";
+import {
+  buildWebhookPayload,
+  extractWebhookCfAccess,
+  sendWebhook,
+} from "../lib/webhook-delivery";
 import type { Variables } from "../variables";
 
 export const webhooksRouter = new OpenAPIHono<{
@@ -9,36 +13,56 @@ export const webhooksRouter = new OpenAPIHono<{
   Variables: Variables;
 }>();
 
-const ConfigResponse = z.object({ url: z.string(), hasSecret: z.boolean() });
+const ConfigResponse = z.object({
+  url: z.string(),
+  hasSecret: z.boolean(),
+  hasBearerToken: z.boolean(),
+});
 const ErrorSchema = z.object({ error: z.string() });
 
-// GET /api/webhook — current config (secret value never returned)
+// GET /api/webhook — current config (secret and bearer token never returned)
 const getRoute = createRoute({
   method: "get",
   path: "/",
   tags: ["Webhook"],
   description:
-    "Get the global outbound webhook config: destination URL and whether a signing secret is set. Admin only.",
+    "Get the global outbound webhook config: destination URL and whether a signing secret or Bearer token is set. Admin only.",
   responses: { ...json200Response(ConfigResponse, "Webhook config") },
 });
 
 webhooksRouter.openapi(getRoute, async (c) => {
   const db = c.get("db");
   const cfg = await getWebhookConfig(db);
-  return c.json({ url: cfg?.url ?? "", hasSecret: !!cfg?.secret }, 200);
+  return c.json(
+    {
+      url: cfg?.url ?? "",
+      hasSecret: !!cfg?.secret,
+      hasBearerToken: !!cfg?.bearerToken,
+    },
+    200,
+  );
 });
 
 // PUT /api/webhook — set/replace/clear config
 const PutBody = z.object({
   url: z.string().max(2048),
   secret: z.string().max(1024).nullable().optional(),
+  bearerToken: z
+    .string()
+    .max(1024)
+    .refine(
+      (v) => v === "" || !/[\s\x00-\x1f\x7f]/.test(v),
+      "Bearer token cannot contain whitespace or control characters",
+    )
+    .nullable()
+    .optional(),
 });
 const putRoute = createRoute({
   method: "put",
   path: "/",
   tags: ["Webhook"],
   description:
-    "Set the global outbound webhook. Blank `url` disables it. Omit `secret` to keep the existing one; pass null or '' to clear it. Admin only.",
+    "Set the global outbound webhook. Blank `url` disables it. Omit `secret` or `bearerToken` to keep the existing value; pass null or '' to clear it. Admin only.",
   request: {
     body: { content: { "application/json": { schema: PutBody } } },
   },
@@ -59,7 +83,7 @@ webhooksRouter.openapi(putRoute, async (c) => {
 
   if (!url) {
     await setWebhookConfig(db, null, user?.id ?? null);
-    return c.json({ url: "", hasSecret: false }, 200);
+    return c.json({ url: "", hasSecret: false, hasBearerToken: false }, 200);
   }
 
   try {
@@ -71,10 +95,14 @@ webhooksRouter.openapi(putRoute, async (c) => {
     return c.json({ error: "Invalid webhook URL" }, 400);
   }
 
+  const existing =
+    body.secret === undefined || body.bearerToken === undefined
+      ? await getWebhookConfig(db)
+      : null;
+
   // secret omitted → keep existing; null/'' → clear; else → set
   let secret: string | null;
   if (body.secret === undefined) {
-    const existing = await getWebhookConfig(db);
     secret = existing?.secret ?? null;
   } else if (body.secret === null || body.secret === "") {
     secret = null;
@@ -82,8 +110,21 @@ webhooksRouter.openapi(putRoute, async (c) => {
     secret = body.secret;
   }
 
-  await setWebhookConfig(db, { url, secret }, user?.id ?? null);
-  return c.json({ url, hasSecret: !!secret }, 200);
+  // bearerToken omitted → keep existing; null/'' → clear; else → set
+  let bearerToken: string | null;
+  if (body.bearerToken === undefined) {
+    bearerToken = existing?.bearerToken ?? null;
+  } else if (body.bearerToken === null || body.bearerToken === "") {
+    bearerToken = null;
+  } else {
+    bearerToken = body.bearerToken;
+  }
+
+  await setWebhookConfig(db, { url, secret, bearerToken }, user?.id ?? null);
+  return c.json(
+    { url, hasSecret: !!secret, hasBearerToken: !!bearerToken },
+    200,
+  );
 });
 
 // POST /api/webhook/test — synthetic delivery to confirm wiring
@@ -97,7 +138,7 @@ const testRoute = createRoute({
   path: "/test",
   tags: ["Webhook"],
   description:
-    "Send a synthetic message.received event to the configured URL (signed if a secret is set). Admin only.",
+    "Send a synthetic message.received event to the configured URL (including signature, Bearer token, and allowed Cloudflare Access headers when configured). Admin only.",
   responses: {
     ...json200Response(TestResponse, "Delivery result"),
     400: {
@@ -124,6 +165,11 @@ webhooksRouter.openapi(testRoute, async (c) => {
     auth: { spf: "pass", dkim: "pass", dmarc: "pass" },
     baseUrl: c.env.BASE_URL,
   });
-  const result = await sendWebhook(cfg, payload);
+  const result = await sendWebhook(
+    cfg,
+    payload,
+    fetch,
+    extractWebhookCfAccess(c.env),
+  );
   return c.json(result, 200);
 });

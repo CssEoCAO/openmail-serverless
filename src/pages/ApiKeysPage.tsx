@@ -257,10 +257,12 @@ const VERIFY_PROMPT = tx(
   'Escreva o código do meu endpoint de webhook para conferir os webhooks do SaaSMail.\n\nCada requisição traz o cabeçalho:\n  X-SaaSMail-Signature: sha256=<hex>\nem que <hex> é o HMAC-SHA256 do corpo EXATO da requisição (os bytes crus, antes de qualquer parse de JSON), com o segredo de assinatura do webhook como chave.\n\nO código deve:\n1. Ler o corpo cru da requisição.\n2. Calcular HMAC-SHA256(corpoCru, segredo) em hexadecimal.\n3. Comparar "sha256=" + esse hex com o cabeçalho em tempo constante.\n4. Recusar a requisição (401) se não bater.\n\nMinha stack: <sua linguagem/framework, ex.: Node/Express, Python/FastAPI, Cloudflare Workers>',
 );
 
-function WebhookSection() {
+export function WebhookSection() {
   const [url, setUrl] = useState("");
   const [hasSecret, setHasSecret] = useState(false);
   const [secret, setSecret] = useState(""); // blank = unchanged on save
+  const [hasBearerToken, setHasBearerToken] = useState(false);
+  const [bearerToken, setBearerToken] = useState(""); // blank = unchanged on save
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -278,6 +280,7 @@ function WebhookSection() {
       .then((cfg) => {
         setUrl(cfg.url);
         setHasSecret(cfg.hasSecret);
+        setHasBearerToken(cfg.hasBearerToken);
       })
       .catch(() => {});
   }, []);
@@ -288,14 +291,20 @@ function WebhookSection() {
     setSuccess(null);
     setTestResult(null);
     try {
-      // Omit `secret` when the field is left blank so we don't clobber an
-      // existing secret; send it only when the admin typed something.
-      const body: { url: string; secret?: string } = { url: url.trim() };
+      // Omit `secret` / `bearerToken` when left blank so we don't clobber
+      // existing credentials; send them only when the admin typed something.
+      const body: { url: string; secret?: string; bearerToken?: string } = {
+        url: url.trim(),
+      };
       if (secret.length > 0) body.secret = secret;
+      const trimmedBearer = bearerToken.trim();
+      if (trimmedBearer.length > 0) body.bearerToken = trimmedBearer;
       const cfg = await saveWebhookConfig(body);
       setUrl(cfg.url);
       setHasSecret(cfg.hasSecret);
+      setHasBearerToken(cfg.hasBearerToken);
       setSecret("");
+      setBearerToken("");
       setSuccess(cfg.url ? "Webhook salvo." : "Webhook desligado.");
     } catch {
       setError(tx("Não deu para salvar o webhook."));
@@ -311,10 +320,31 @@ function WebhookSection() {
     try {
       const cfg = await saveWebhookConfig({ url: url.trim(), secret: null });
       setHasSecret(cfg.hasSecret);
+      setHasBearerToken(cfg.hasBearerToken);
       setSecret("");
       setSuccess(tx("Segredo de assinatura apagado."));
     } catch {
       setError(tx("Não deu para apagar o segredo."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onClearBearerToken() {
+    setBusy(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const cfg = await saveWebhookConfig({
+        url: url.trim(),
+        bearerToken: null,
+      });
+      setHasSecret(cfg.hasSecret);
+      setHasBearerToken(cfg.hasBearerToken);
+      setBearerToken("");
+      setSuccess(tx("Token Bearer apagado."));
+    } catch {
+      setError(tx("Não deu para apagar o token Bearer."));
     } finally {
       setBusy(false);
     }
@@ -377,42 +407,84 @@ function WebhookSection() {
           >
             {tx("Segredo de assinatura (opcional)")}
           </label>
-          <input
-            id="webhook-secret"
-            type="password"
-            value={secret}
-            onChange={(e) => setSecret(e.target.value)}
-            placeholder={
-              hasSecret
-                ? tx("•••••••• (definido; em branco mantém)")
-                : tx("nenhum")
-            }
-            disabled={busy}
-            className="h-10 w-full max-w-sm rounded-[6px] border border-border bg-card px-3 text-sm text-text-primary focus:border-primary focus:outline-none"
-          />
-          {hasSecret && (
-            <button
-              type="button"
-              onClick={onClearSecret}
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              id="webhook-secret"
+              type="password"
+              autoComplete="new-password"
+              value={secret}
+              onChange={(e) => setSecret(e.target.value)}
+              placeholder={
+                hasSecret
+                  ? tx("•••••••• (definido; em branco mantém)")
+                  : tx("nenhum")
+              }
               disabled={busy}
-              className="text-xs font-light text-text-secondary hover:text-text-primary hover:underline disabled:opacity-60"
-            >
-              {tx("Apagar segredo")}
-            </button>
-          )}
+              className="h-10 w-full max-w-sm rounded-[6px] border border-border bg-card px-3 text-sm text-text-primary focus:border-primary focus:outline-none"
+            />
+            {hasSecret && (
+              <button
+                type="button"
+                onClick={onClearSecret}
+                disabled={busy}
+                className="inline-flex min-h-9 items-center rounded-[6px] px-2 text-xs font-light text-text-secondary hover:text-text-primary hover:underline disabled:opacity-60"
+              >
+                {tx("Apagar segredo")}
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="mt-4 space-y-2">
+          <label
+            htmlFor="webhook-bearer-token"
+            className="text-xs font-medium text-text-secondary"
+          >
+            {tx("Token Bearer (opcional)")}
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              id="webhook-bearer-token"
+              type="password"
+              autoComplete="new-password"
+              value={bearerToken}
+              onChange={(e) => setBearerToken(e.target.value)}
+              placeholder={
+                hasBearerToken
+                  ? tx("•••••••• (definido; em branco mantém)")
+                  : tx("nenhum")
+              }
+              disabled={busy}
+              className="h-10 w-full max-w-sm rounded-[6px] border border-border bg-card px-3 text-sm text-text-primary focus:border-primary focus:outline-none"
+            />
+            {hasBearerToken && (
+              <button
+                type="button"
+                onClick={onClearBearerToken}
+                disabled={busy}
+                className="inline-flex min-h-9 items-center rounded-[6px] px-2 text-xs font-light text-text-secondary hover:text-text-primary hover:underline disabled:opacity-60"
+              >
+                {tx("Apagar token Bearer")}
+              </button>
+            )}
+          </div>
+          <p className="text-xs font-light text-text-secondary">
+            {tx("Enviado no cabeçalho")}{" "}
+            <code>Authorization: Bearer &lt;token&gt;</code>.
+          </p>
         </div>
 
         {/* In-app verification guidance — no docs site, so hand the user an
             AI prompt that generates verifier code for whatever stack they use. */}
         <div className="mt-4 rounded-[6px] border border-border bg-bg-subtle p-3">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs font-medium text-text-primary">
               {tx("Conferir a assinatura")}
             </p>
             <button
               type="button"
               onClick={copyVerifyPrompt}
-              className="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-border px-2.5 text-xs font-medium text-text-secondary transition-colors hover:bg-bg-muted hover:text-text-primary"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-[6px] border border-border px-2.5 text-xs font-medium text-text-secondary transition-colors hover:bg-bg-muted hover:text-text-primary"
             >
               {promptCopied ? (
                 <>
@@ -447,12 +519,12 @@ function WebhookSection() {
           <p className="mt-3 text-xs text-text-secondary">{testResult}</p>
         )}
 
-        <div className="mt-4 flex items-center gap-3">
+        <div className="mt-4 flex flex-wrap items-center gap-3">
           <button
             type="button"
             onClick={onSave}
             disabled={busy}
-            className="rounded-[6px] bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex min-h-9 items-center rounded-[6px] bg-primary px-3.5 py-2 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {busy ? tx("Salvando…") : tx("Salvar")}
           </button>
@@ -460,7 +532,7 @@ function WebhookSection() {
             type="button"
             onClick={onTest}
             disabled={busy || !url.trim()}
-            className="rounded-[6px] border border-border px-3 py-1.5 text-xs font-medium text-text-secondary hover:bg-bg-muted hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex min-h-9 items-center rounded-[6px] border border-border px-3.5 py-2 text-xs font-medium text-text-secondary hover:bg-bg-muted hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-60"
           >
             {tx("Mandar teste")}
           </button>

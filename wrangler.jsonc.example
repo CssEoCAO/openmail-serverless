@@ -126,5 +126,12 @@
     // DO NOT set DISABLE_PASSKEY_GATE in production. It's intended for local
     // dev only (see .dev.vars.example) and turns off the server-side passkey
     // requirement on loopback hosts when set to "true".
+
+    /* outbound webhook Cloudflare Access service token (optional) */
+    // Comma-separated HTTPS host allowlist (exact host or `*.example.com`)
+    // permitted to receive `CF-Access-Client-Id` and `CF-Access-Client-Secret`
+    // (set via `wrangler secret put WEBHOOK_CF_ACCESS_CLIENT_ID` and
+    // `WEBHOOK_CF_ACCESS_CLIENT_SECRET`). Fail-closed when unset.
+    // "WEBHOOK_CF_ACCESS_ALLOWED_HOSTS": "hooks.example.com",
   }
 }

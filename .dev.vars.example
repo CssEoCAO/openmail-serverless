@@ -37,3 +37,8 @@ GOOGLE_OAUTH_CLIENT_SECRET=
 # Never rotate this without reconnecting every mailbox — stored tokens
 # become permanently undecryptable.
 TOKEN_ENCRYPTION_KEY=
+
+# Optional Cloudflare Access service token for outbound webhooks (docs/webhooks.md).
+# Only sent over HTTPS to hosts matching WEBHOOK_CF_ACCESS_ALLOWED_HOSTS.
+WEBHOOK_CF_ACCESS_CLIENT_ID=
+WEBHOOK_CF_ACCESS_CLIENT_SECRET=

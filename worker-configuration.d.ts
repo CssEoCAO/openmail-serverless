@@ -22,6 +22,12 @@ declare namespace Cloudflare {
 		UNSUBSCRIBE_SECRET: string;
 		/** Secret: set via `wrangler secret put BETTER_AUTH_SECRET`. Signs sessions and protects the OAuth signing keys in `jwkss`. Not emitted by `wrangler types`; added manually. */
 		BETTER_AUTH_SECRET: string;
+		/** Optional secret: Cloudflare Access service token client ID for outbound webhooks (`wrangler secret put WEBHOOK_CF_ACCESS_CLIENT_ID`). */
+		WEBHOOK_CF_ACCESS_CLIENT_ID?: string;
+		/** Optional secret: Cloudflare Access service token client secret for outbound webhooks (`wrangler secret put WEBHOOK_CF_ACCESS_CLIENT_SECRET`). */
+		WEBHOOK_CF_ACCESS_CLIENT_SECRET?: string;
+		/** Optional var: comma-separated HTTPS host allowlist (exact host or `*.example.com`) permitted to receive Cloudflare Access headers on outbound webhooks. Fail-closed when unset. */
+		WEBHOOK_CF_ACCESS_ALLOWED_HOSTS?: string;
 		NOTIFICATIONS_HUB: DurableObjectNamespace<import("./worker/src/index").NotificationsHub>;
 	}
 }

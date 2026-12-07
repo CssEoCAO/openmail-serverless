@@ -103,6 +103,7 @@ export const EN: Record<string, string> = {
   anteriores: "earlier",
   "Apagar rascunho": "Delete draft",
   "Apagar segredo": "Delete secret",
+  "Apagar token Bearer": "Delete Bearer token",
   "Aparece na lateral, na tela de login, na aba do navegador e nos e-mails de convite.":
     "Shows in the sidebar, on the sign-in page, in the browser tab and in invite emails.",
   "Aparece na lista de modelos.": "Shows in the template list.",
@@ -291,6 +292,7 @@ export const EN: Record<string, string> = {
   entrou: "joined",
   envia: "sends",
   Enviada: "Sent",
+  "Enviado no cabeçalho": "Sent in the header",
   "Enviado para {0}.": "Sent to {0}.",
   "Enviando…": "Sending…",
   Enviar: "Send",
@@ -503,6 +505,7 @@ export const EN: Record<string, string> = {
   "Não deu para aceitar o convite.": "Couldn't accept the invite.",
   "Não deu para adicionar. Tente de novo.": "Couldn't add. Try again.",
   "Não deu para apagar o segredo.": "Couldn't delete the secret.",
+  "Não deu para apagar o token Bearer.": "Couldn't delete the Bearer token.",
   "Não deu para bloquear": "Couldn't block",
   "Não deu para bloquear. Pode ser um endereço nosso.":
     "Couldn't block. It may be one of our own addresses.",
@@ -797,6 +800,8 @@ export const EN: Record<string, string> = {
   "Todo contato que já entrou nesta sequência.":
     "Every contact that has entered this sequence.",
   "Todo mundo com login nesta caixa.": "Everyone who can sign in here.",
+  "Token Bearer (opcional)": "Bearer token (optional)",
+  "Token Bearer apagado.": "Bearer token deleted.",
   "Todos os envios já saíram": "Every send has gone out",
   "Tornar administrador": "Make administrator",
   "Tornar membro": "Make member",

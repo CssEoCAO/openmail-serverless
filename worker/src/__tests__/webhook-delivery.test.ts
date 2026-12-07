@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildWebhookPayload, sendWebhook } from "../lib/webhook-delivery";
+import {
+  buildWebhookPayload,
+  extractWebhookCfAccess,
+  isCfAccessHostAllowed,
+  parseWebhookCfAccessAllowedHosts,
+  sendWebhook,
+  type WebhookCfAccessConfig,
+} from "../lib/webhook-delivery";
 import { signWebhookBody } from "../lib/webhook-signature";
 
 describe("buildWebhookPayload", () => {
@@ -118,5 +125,164 @@ describe("sendWebhook", () => {
       fetchImpl,
     );
     expect(result).toEqual({ ok: false, status: 500 });
+  });
+
+  it("sends Authorization: Bearer when bearerToken is configured and omits it otherwise", async () => {
+    const fetchWithBearer = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(null, { status: 202 }));
+    const res = await sendWebhook(
+      {
+        url: "https://hook.d.com/trigger/",
+        secret: "shh",
+        bearerToken: "tok_secret_123",
+      },
+      payload,
+      fetchWithBearer,
+    );
+    expect(res).toEqual({ ok: true, status: 202 });
+    const headers = new Headers(fetchWithBearer.mock.calls[0][1]?.headers);
+    expect(headers.get("Authorization")).toBe("Bearer tok_secret_123");
+    expect(headers.get("X-SaaSMail-Signature")).toMatch(
+      /^sha256=[0-9a-f]{64}$/,
+    );
+    expect(headers.has("CF-Access-Client-Id")).toBe(false);
+    expect(headers.has("CF-Access-Client-Secret")).toBe(false);
+
+    const fetchWithoutBearer = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(null, { status: 200 }));
+    await sendWebhook(
+      { url: "https://hook.d.com", secret: null, bearerToken: null },
+      payload,
+      fetchWithoutBearer,
+    );
+    const plainHeaders = new Headers(
+      fetchWithoutBearer.mock.calls[0][1]?.headers,
+    );
+    expect(plainHeaders.has("Authorization")).toBe(false);
+  });
+
+  it("attaches CF-Access headers only for allowlisted HTTPS hosts", async () => {
+    const cfAccess: WebhookCfAccessConfig = {
+      clientId: "cid-123.access",
+      clientSecret: "csec-456",
+      allowedHosts: ["hooks.example.com", "*.internal.example.org"],
+    };
+
+    // Allowed exact host + Bearer + signature -> 202 Accepted
+    const okExact = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(null, { status: 202 }));
+    const res1 = await sendWebhook(
+      {
+        url: "https://hooks.example.com/trigger/",
+        secret: "sigsec",
+        bearerToken: "tok_abc",
+      },
+      payload,
+      okExact,
+      cfAccess,
+    );
+    expect(res1).toEqual({ ok: true, status: 202 });
+    const h1 = new Headers(okExact.mock.calls[0][1]?.headers);
+    expect(h1.get("CF-Access-Client-Id")).toBe("cid-123.access");
+    expect(h1.get("CF-Access-Client-Secret")).toBe("csec-456");
+    expect(h1.get("Authorization")).toBe("Bearer tok_abc");
+    expect(h1.get("X-SaaSMail-Signature")).toMatch(/^sha256=/);
+
+    // Allowed wildcard subdomain
+    const okSub = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(null, { status: 202 }));
+    await sendWebhook(
+      {
+        url: "https://app.internal.example.org:8443/hook",
+        secret: null,
+        bearerToken: "tok_abc",
+      },
+      payload,
+      okSub,
+      cfAccess,
+    );
+    const h2 = new Headers(okSub.mock.calls[0][1]?.headers);
+    expect(h2.get("CF-Access-Client-Id")).toBe("cid-123.access");
+    expect(h2.get("CF-Access-Client-Secret")).toBe("csec-456");
+
+    // Disallowed third-party host, suffix-spoofing host, and plain HTTP -> NEVER leak CF-Access headers
+    for (const blockedUrl of [
+      "https://third-party.attacker.test/hook",
+      "https://hooks.example.com.attacker.test/hook",
+      "https://evil-internal.example.org/hook",
+      "https://internal.example.org/hook",
+      "http://hooks.example.com/trigger/",
+    ]) {
+      const mockFetch = vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(new Response(null, { status: 200 }));
+      await sendWebhook(
+        { url: blockedUrl, secret: null, bearerToken: "tok_abc" },
+        payload,
+        mockFetch,
+        cfAccess,
+      );
+      const h = new Headers(mockFetch.mock.calls[0][1]?.headers);
+      expect(h.has("CF-Access-Client-Id"), blockedUrl).toBe(false);
+      expect(h.has("CF-Access-Client-Secret"), blockedUrl).toBe(false);
+      expect(h.get("Authorization"), blockedUrl).toBe("Bearer tok_abc");
+    }
+  });
+});
+
+describe("extractWebhookCfAccess & allowlist parsing", () => {
+  it("fails closed unless id, secret, and valid allowed hosts are all set", () => {
+    expect(extractWebhookCfAccess(undefined)).toBeNull();
+    expect(
+      extractWebhookCfAccess({
+        WEBHOOK_CF_ACCESS_CLIENT_ID: "id",
+        WEBHOOK_CF_ACCESS_CLIENT_SECRET: "sec",
+      }),
+    ).toBeNull();
+    expect(
+      extractWebhookCfAccess({
+        WEBHOOK_CF_ACCESS_CLIENT_ID: "id",
+        WEBHOOK_CF_ACCESS_ALLOWED_HOSTS: "hooks.example.com",
+      }),
+    ).toBeNull();
+    expect(
+      extractWebhookCfAccess({
+        WEBHOOK_CF_ACCESS_CLIENT_ID: "id",
+        WEBHOOK_CF_ACCESS_CLIENT_SECRET: "sec",
+        WEBHOOK_CF_ACCESS_ALLOWED_HOSTS: "*, *., *.com, https://bad/url",
+      }),
+    ).toBeNull();
+    expect(
+      extractWebhookCfAccess({
+        WEBHOOK_CF_ACCESS_CLIENT_ID: "id\r\nX-Injected: 1",
+        WEBHOOK_CF_ACCESS_CLIENT_SECRET: "sec",
+        WEBHOOK_CF_ACCESS_ALLOWED_HOSTS: "hooks.example.com",
+      }),
+    ).toBeNull();
+    expect(
+      extractWebhookCfAccess({
+        WEBHOOK_CF_ACCESS_CLIENT_ID: " cid ",
+        WEBHOOK_CF_ACCESS_CLIENT_SECRET: " csec ",
+        WEBHOOK_CF_ACCESS_ALLOWED_HOSTS:
+          " Hooks.Example.COM. , *.trusted.example.com ",
+      }),
+    ).toEqual({
+      clientId: "cid",
+      clientSecret: "csec",
+      allowedHosts: ["hooks.example.com", "*.trusted.example.com"],
+    });
+  });
+
+  it("rejects overly broad wildcard patterns in parseWebhookCfAccessAllowedHosts", () => {
+    expect(
+      parseWebhookCfAccessAllowedHosts("*, *., *.com, valid.example.com"),
+    ).toEqual(["valid.example.com"]);
+    expect(
+      isCfAccessHostAllowed("https://any.example.com", ["*", "*.com"]),
+    ).toBe(false);
   });
 });

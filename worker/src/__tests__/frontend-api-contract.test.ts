@@ -37,6 +37,8 @@ import {
   disconnectGmailAccount,
   fetchAdminInboxRules,
   fetchGmailAccounts,
+  fetchWebhookConfig,
+  saveWebhookConfig,
   startGmailConnect,
   updateAdminInboxRule,
 } from "../../../src/lib/api";
@@ -232,5 +234,48 @@ describe("src/lib/api.ts inbox rules client against the real worker", () => {
     const deleted = await deleteAdminInboxRule(created.id);
     expect(deleted).toEqual({ deleted: true });
     expect(await fetchAdminInboxRules()).toEqual([]);
+  });
+});
+
+describe("src/lib/api.ts webhook client against the real worker", () => {
+  it("saves, preserves and clears bearerToken and secret without echoing credentials", async () => {
+    const { apiKey } = await createTestUser({ role: "admin" });
+    routeClientAtWorker(apiKey);
+
+    expect(await fetchWebhookConfig()).toEqual({
+      url: "",
+      hasSecret: false,
+      hasBearerToken: false,
+    });
+
+    const saved = await saveWebhookConfig({
+      url: "https://hooks.example.com/trigger/",
+      secret: "sig_1",
+      bearerToken: "tok_1",
+    });
+    expect(saved).toEqual({
+      url: "https://hooks.example.com/trigger/",
+      hasSecret: true,
+      hasBearerToken: true,
+    });
+
+    const updatedUrlOnly = await saveWebhookConfig({
+      url: "https://hooks2.example.com/trigger/",
+    });
+    expect(updatedUrlOnly).toEqual({
+      url: "https://hooks2.example.com/trigger/",
+      hasSecret: true,
+      hasBearerToken: true,
+    });
+
+    const clearedBearer = await saveWebhookConfig({
+      url: "https://hooks2.example.com/trigger/",
+      bearerToken: null,
+    });
+    expect(clearedBearer).toEqual({
+      url: "https://hooks2.example.com/trigger/",
+      hasSecret: true,
+      hasBearerToken: false,
+    });
   });
 });
