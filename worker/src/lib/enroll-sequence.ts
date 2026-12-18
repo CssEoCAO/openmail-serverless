@@ -120,7 +120,11 @@ export async function enrollPersonInSequence(
     .where(eq(sequences.id, sequenceId))
     .limit(1);
 
-  if (seqRows.length === 0) {
+  if (
+    seqRows.length === 0 ||
+    !canReadTemplate(allowed, seqRows[0].fromAddress) ||
+    !templateCanSendFrom(seqRows[0].fromAddress, fromAddress)
+  ) {
     return {
       ok: false,
       code: "SEQUENCE_NOT_FOUND",

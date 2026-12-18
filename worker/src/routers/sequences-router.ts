@@ -1,6 +1,8 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
-import { eq, and, inArray } from "drizzle-orm";
-import { inboxFilter } from "../lib/inbox-permissions";
+import { eq, and, inArray, isNull, or } from "drizzle-orm";
+import type { DrizzleD1Database } from "drizzle-orm/d1";
+import { inboxFilter, type AllowedInboxes } from "../lib/inbox-permissions";
+import { canReadTemplate, templateCanSendFrom } from "../lib/template-access";
 import { nanoid } from "nanoid";
 import { sequences } from "../db/sequences.schema";
 import { sequenceEnrollments } from "../db/sequence-enrollments.schema";
@@ -49,6 +51,7 @@ const SequenceSchema = z.object({
   id: z.string(),
   name: z.string(),
   steps: z.array(SequenceStepSchema),
+  fromAddress: z.string().nullable(),
   createdAt: z.number(),
   updatedAt: z.number(),
 });
@@ -56,6 +59,7 @@ const SequenceSchema = z.object({
 const CreateSequenceSchema = z.object({
   name: z.string().min(1).max(200),
   steps: SequenceStepsInputSchema,
+  fromAddress: z.string().email().nullable().optional(),
 });
 
 const EnrollSchema = z
@@ -117,12 +121,63 @@ const SequenceEmailSchema = z.object({
   sentEmailId: z.string().nullable(),
 });
 
+type ParsedStep = z.infer<typeof SequenceStepSchema>;
+type SequenceRow = typeof sequences.$inferSelect;
+
+async function filterReadableSequences(
+  db: DrizzleD1Database<any>,
+  allowed: AllowedInboxes,
+  rows: SequenceRow[],
+) {
+  const parsed = rows.map((r) => ({
+    ...r,
+    steps: JSON.parse(r.steps) as ParsedStep[],
+  }));
+  if (allowed.isAdmin || parsed.length === 0) {
+    return parsed;
+  }
+
+  const bySequenceScope = parsed.filter((seq) =>
+    canReadTemplate(allowed, seq.fromAddress),
+  );
+  if (bySequenceScope.length === 0) {
+    return [];
+  }
+
+  const uniqueSlugs = Array.from(
+    new Set(
+      bySequenceScope.flatMap((seq) => seq.steps.map((s) => s.templateSlug)),
+    ),
+  );
+  if (uniqueSlugs.length === 0) {
+    return bySequenceScope;
+  }
+
+  const templateRows = await db
+    .select({
+      slug: emailTemplates.slug,
+      fromAddress: emailTemplates.fromAddress,
+    })
+    .from(emailTemplates)
+    .where(inArray(emailTemplates.slug, uniqueSlugs));
+  const templatesBySlug = new Map(
+    templateRows.map((t) => [t.slug, t.fromAddress]),
+  );
+
+  return bySequenceScope.filter((seq) =>
+    seq.steps.every((step) => {
+      if (!templatesBySlug.has(step.templateSlug)) return false;
+      return canReadTemplate(allowed, templatesBySlug.get(step.templateSlug)!);
+    }),
+  );
+}
+
 // --- LIST sequences ---
 const listRoute = createRoute({
   method: "get",
   path: "/",
   tags: ["Sequences"],
-  description: "List all sequences.",
+  description: "List sequences visible to the caller.",
   responses: {
     ...json200Response(z.array(SequenceSchema), "List of sequences"),
   },
@@ -130,11 +185,29 @@ const listRoute = createRoute({
 
 sequencesRouter.openapi(listRoute, async (c) => {
   const db = c.get("db");
-  const rows = await db.select().from(sequences).orderBy(sequences.createdAt);
-  const result = rows.map((r) => ({
-    ...r,
-    steps: JSON.parse(r.steps),
-  }));
+  const allowed = c.get("allowedInboxes")!;
+  let rows: SequenceRow[];
+  if (allowed.isAdmin) {
+    rows = await db.select().from(sequences).orderBy(sequences.createdAt);
+  } else if (allowed.inboxes.length === 0) {
+    rows = await db
+      .select()
+      .from(sequences)
+      .where(isNull(sequences.fromAddress))
+      .orderBy(sequences.createdAt);
+  } else {
+    rows = await db
+      .select()
+      .from(sequences)
+      .where(
+        or(
+          isNull(sequences.fromAddress),
+          inArray(sequences.fromAddress, allowed.inboxes),
+        ),
+      )
+      .orderBy(sequences.createdAt);
+  }
+  const result = await filterReadableSequences(db, allowed, rows);
   return c.json(result, 200);
 });
 
@@ -154,6 +227,7 @@ const getRoute = createRoute({
 
 sequencesRouter.openapi(getRoute, async (c) => {
   const db = c.get("db");
+  const allowed = c.get("allowedInboxes")!;
   const { id } = c.req.valid("param");
   const rows = await db
     .select()
@@ -165,7 +239,12 @@ sequencesRouter.openapi(getRoute, async (c) => {
     return c.json({ error: "Sequence not found" }, 404);
   }
 
-  return c.json({ ...rows[0], steps: JSON.parse(rows[0].steps) }, 200);
+  const visible = await filterReadableSequences(db, allowed, rows);
+  if (visible.length === 0) {
+    return c.json({ error: "Sequence not found" }, 404);
+  }
+
+  return c.json(visible[0], 200);
 });
 
 // --- CREATE sequence ---
@@ -188,19 +267,35 @@ const createSequenceRoute = createRoute({
 
 sequencesRouter.openapi(createSequenceRoute, async (c) => {
   const db = c.get("db");
-  const { name, steps } = c.req.valid("json");
+  const { name, steps, fromAddress } = c.req.valid("json");
+  const canonicalFromAddress =
+    fromAddress == null ? null : fromAddress.trim().toLowerCase();
   const now = Math.floor(Date.now() / 1000);
 
-  // Validate that all template slugs exist
+  // Validate that all template slugs exist and are compatible with sequence scope
   for (const step of steps) {
     const tmpl = await db
-      .select({ id: emailTemplates.id })
+      .select({
+        id: emailTemplates.id,
+        fromAddress: emailTemplates.fromAddress,
+      })
       .from(emailTemplates)
       .where(eq(emailTemplates.slug, step.templateSlug))
       .limit(1);
     if (tmpl.length === 0) {
       return c.json(
         { error: `Template "${step.templateSlug}" not found` },
+        400,
+      );
+    }
+    if (
+      canonicalFromAddress !== null &&
+      !templateCanSendFrom(tmpl[0].fromAddress, canonicalFromAddress)
+    ) {
+      return c.json(
+        {
+          error: `Template "${step.templateSlug}" belongs to another inbox`,
+        },
         400,
       );
     }
@@ -211,6 +306,7 @@ sequencesRouter.openapi(createSequenceRoute, async (c) => {
     id,
     name,
     steps: JSON.stringify(steps),
+    fromAddress: canonicalFromAddress,
     createdAt: now,
     updatedAt: now,
   };
@@ -233,6 +329,7 @@ const updateRoute = createRoute({
           schema: z.object({
             name: z.string().min(1).max(200).optional(),
             steps: SequenceStepsInputSchema.optional(),
+            fromAddress: z.string().email().nullable().optional(),
           }),
         },
       },
@@ -259,11 +356,23 @@ sequencesRouter.openapi(updateRoute, async (c) => {
     return c.json({ error: "Sequence not found" }, 404);
   }
 
-  // Validate template slugs if steps are being updated
-  if (body.steps) {
-    for (const step of body.steps) {
+  const effectiveFromAddress =
+    body.fromAddress === undefined
+      ? existing[0].fromAddress
+      : body.fromAddress === null
+        ? null
+        : body.fromAddress.trim().toLowerCase();
+  const effectiveSteps: ParsedStep[] =
+    body.steps ?? (JSON.parse(existing[0].steps) as ParsedStep[]);
+
+  // Validate template slugs if steps or fromAddress are being updated
+  if (body.steps || body.fromAddress !== undefined) {
+    for (const step of effectiveSteps) {
       const tmpl = await db
-        .select({ id: emailTemplates.id })
+        .select({
+          id: emailTemplates.id,
+          fromAddress: emailTemplates.fromAddress,
+        })
         .from(emailTemplates)
         .where(eq(emailTemplates.slug, step.templateSlug))
         .limit(1);
@@ -273,12 +382,25 @@ sequencesRouter.openapi(updateRoute, async (c) => {
           400,
         );
       }
+      if (
+        effectiveFromAddress !== null &&
+        !templateCanSendFrom(tmpl[0].fromAddress, effectiveFromAddress)
+      ) {
+        return c.json(
+          {
+            error: `Template "${step.templateSlug}" belongs to another inbox`,
+          },
+          400,
+        );
+      }
     }
   }
 
   const updates: Record<string, any> = { updatedAt: now };
   if (body.name) updates.name = body.name;
   if (body.steps) updates.steps = JSON.stringify(body.steps);
+  if (body.fromAddress !== undefined)
+    updates.fromAddress = effectiveFromAddress;
 
   await db.update(sequences).set(updates).where(eq(sequences.id, id));
 

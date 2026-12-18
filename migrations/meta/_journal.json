@@ -323,6 +323,13 @@
       "when": 1796224042442,
       "tag": "0045_inbox_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "6",
+      "when": 1797612245138,
+      "tag": "0046_sequences_from_address",
+      "breakpoints": true
     }
   ]
 }

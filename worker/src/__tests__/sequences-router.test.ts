@@ -182,6 +182,149 @@ describe("sequences router", () => {
       expect(data).toHaveLength(1);
       expect(data[0].name).toBe("Onboarding");
     });
+
+    it("scopes sequence listing and reads by inbox grants and template visibility", async () => {
+      await createTestTemplate({ slug: "global-tmpl", fromAddress: null });
+      await createTestTemplate({
+        slug: "inbox-a-tmpl",
+        fromAddress: "inbox-a@saasmail.test",
+      });
+      await createTestTemplate({
+        slug: "inbox-b-tmpl",
+        fromAddress: "inbox-b@saasmail.test",
+      });
+
+      const createSeq = async (
+        name: string,
+        templateSlug: string,
+        fromAddress?: string | null,
+      ) => {
+        const res = await authFetch("/api/sequences", {
+          apiKey,
+          method: "POST",
+          body: JSON.stringify({
+            name,
+            steps: [{ order: 1, templateSlug, delayHours: 0 }],
+            ...(fromAddress !== undefined ? { fromAddress } : {}),
+          }),
+        });
+        expect(res.status).toBe(201);
+        return res.json();
+      };
+
+      const globalSeq = await createSeq("Global", "global-tmpl");
+      const inboxASeq = await createSeq(
+        "Inbox A Scoped",
+        "inbox-a-tmpl",
+        "inbox-a@saasmail.test",
+      );
+      const inboxBSeq = await createSeq(
+        "Inbox B Scoped",
+        "inbox-b-tmpl",
+        "inbox-b@saasmail.test",
+      );
+      // Global sequence row (fromAddress = null) referencing an inbox-b template
+      const globalWithBTemplateSeq = await createSeq(
+        "Global With B Template",
+        "inbox-b-tmpl",
+      );
+
+      // Member with NO inbox grants
+      const { apiKey: noGrantKey } = await createTestUser({
+        id: "member-no-grant",
+        role: "member",
+        email: "no-grant@example.com",
+      });
+      const noGrantList = await authFetch("/api/sequences", {
+        apiKey: noGrantKey,
+      });
+      expect(noGrantList.status).toBe(200);
+      expect(
+        (await noGrantList.json()).map((s: { id: string }) => s.id),
+      ).toEqual([globalSeq.id]);
+      expect(
+        (
+          await authFetch(`/api/sequences/${globalSeq.id}`, {
+            apiKey: noGrantKey,
+          })
+        ).status,
+      ).toBe(200);
+      for (const hidden of [inboxASeq, inboxBSeq, globalWithBTemplateSeq]) {
+        expect(
+          (
+            await authFetch(`/api/sequences/${hidden.id}`, {
+              apiKey: noGrantKey,
+            })
+          ).status,
+        ).toBe(404);
+      }
+
+      // Member with grant ONLY on inbox-a@saasmail.test
+      const { apiKey: memberAKey, userId: memberAId } = await createTestUser({
+        id: "member-inbox-a",
+        role: "member",
+        email: "member-a@example.com",
+      });
+      await getDb()
+        .insert(inboxPermissions)
+        .values({
+          userId: memberAId,
+          email: "inbox-a@saasmail.test",
+          createdAt: Math.floor(Date.now() / 1000),
+        });
+
+      const memberAList = await authFetch("/api/sequences", {
+        apiKey: memberAKey,
+      });
+      expect(memberAList.status).toBe(200);
+      const memberAIds = (await memberAList.json()).map(
+        (s: { id: string }) => s.id,
+      );
+      expect(memberAIds).toEqual([globalSeq.id, inboxASeq.id]);
+      expect(
+        (
+          await authFetch(`/api/sequences/${inboxASeq.id}`, {
+            apiKey: memberAKey,
+          })
+        ).status,
+      ).toBe(200);
+      for (const hidden of [inboxBSeq, globalWithBTemplateSeq]) {
+        expect(
+          (
+            await authFetch(`/api/sequences/${hidden.id}`, {
+              apiKey: memberAKey,
+            })
+          ).status,
+        ).toBe(404);
+      }
+
+      // Member with inbox-a grant cannot enroll in inbox-b scoped sequence
+      await createTestPerson({ id: "p-scope", email: "p-scope@example.com" });
+      await createTestEmail({
+        id: "e-scope",
+        personId: "p-scope",
+        recipient: "inbox-a@saasmail.test",
+      });
+      const crossEnroll = await authFetch(
+        `/api/sequences/${inboxBSeq.id}/enroll`,
+        {
+          apiKey: memberAKey,
+          method: "POST",
+          body: JSON.stringify({
+            personId: "p-scope",
+            fromAddress: "inbox-a@saasmail.test",
+          }),
+        },
+      );
+      expect(crossEnroll.status).toBe(404);
+
+      // Admin sees all sequences
+      const adminList = await authFetch("/api/sequences", { apiKey });
+      expect(adminList.status).toBe(200);
+      expect((await adminList.json()).map((s: { id: string }) => s.id)).toEqual(
+        [globalSeq.id, inboxASeq.id, inboxBSeq.id, globalWithBTemplateSeq.id],
+      );
+    });
   });
 
   describe("GET /api/sequences/:id", () => {
